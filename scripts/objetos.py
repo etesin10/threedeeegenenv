@@ -28,8 +28,9 @@ S_CONSTRUIR = ROOT / "scripts" / "blender" / "construir_objeto.py"
 CON_CONTEXTO = ("florero", "planta")                    # silueta calada: la mascara deja pegotes del fondo
 VERSION = 3                                             # subirla invalida la biblioteca
 
+SIMETRIA = {t: "left-right symmetrical with one single flat backrest, " for t in ("silla", "sillon", "taburete")}
 PROMPT_REF = ("Product photo of one single {desc}, the complete object fully visible, {extra}reconstruct any hidden or cropped parts, "
-              "same design, shape, colors and materials as the input image, front three-quarter view from slightly above, centered, "
+              "same design, shape, colors and materials as the input image, {sim}front three-quarter view from slightly above, centered, "
               "plain pure white background, soft even studio lighting, no shadows, nothing else in the image.")
 
 COLORES = re.compile(r"\b(?:light|dark|pale|bright)?[ -]?(?:red|green|blue|yellow|orange|brown|white|black|gr[ae]y|beige|cream|pink|purple|gold(?:en)?|tan|avocado)"
@@ -45,7 +46,8 @@ PROMPT_HOJA = """La imagen es una hoja con {n} casillas numeradas. En cada casil
 y a la DERECHA la referencia limpia. La referencia debe mostrar UN solo objeto completo, aislado sobre fondo blanco, listo para generar un modelo 3D. Lo que se espera en cada numero:
 {lista}
 Marca como malas SOLO las que tengan un defecto claro: objeto equivocado, partes cortadas o que faltan, varios objetos, fondo con escena,
-o colores o forma claramente distintos a los del recorte de su izquierda.
+piezas inventadas que no existen en el recorte, o un color basico equivocado (verde donde es marron). La foto tiene luz calida y sombras: las diferencias
+de tono, brillo, limpieza o punto de vista son normales y NO son defecto. El ajuste describe el objeto correcto, sin hablar de la foto.
 Responde: {{"malas": [{{"numero": 1, "problema": "...", "ajuste": "frase corta en ingles para corregir el prompt"}}]}}"""
 
 PROMPT_CODIGO = """Escribe una funcion Python para Blender 5 que modele: {desc}
@@ -131,7 +133,7 @@ def generar_referencias(ctx, tareas: list[dict], img: Image.Image, carpeta: Path
             up = ctx.comfy.upload_image(Path(usuario) if usuario else crudo)
             mejor = None
             for k in range(2):
-                wf = workflows.flux_reference(cfg, PROMPT_REF.format(desc=sin_colores(t["desc"]), extra=t.get("ajuste", "")),
+                wf = workflows.flux_reference(cfg, PROMPT_REF.format(desc=sin_colores(t["desc"]), sim=SIMETRIA.get(t["tipo"], ""), extra=t.get("ajuste", "")),
                                               ctx.cfg["agente"]["semilla"] + 10 * ronda + k, f"escenas3d/{t['asset']}_ref", up)
                 try:
                     r = ctx.comfy.collect(ctx.comfy.run(wf, cfg["comfyui"]["timeout_referencia_s"]), (".png",))

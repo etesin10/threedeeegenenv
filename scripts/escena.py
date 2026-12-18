@@ -367,16 +367,29 @@ def _madera_de_foto(c: Ctx, e: dict, img) -> None:
         arm = [o for o in e["objetos"] if o["plantilla"] in ("armario", "estanteria") and mt.familia_de(o.get("descripcion", ""), "madera") == "madera"]
         if not arm:
             return
-        o = max(arm, key=lambda o: o["area"])
-        try:
+        mejor = None
+        for o, alto in ((o, z) for o in arm for z in (.35, .5, .65)):   # la puerta mejor vista: de frente, cerca, sin nada delante
             w, d, h = o["medidas"]
+            hoja = w / max(1, round(w / .42))
+            lado = min(hoja, h) * .7
             co, si = np.cos(o["giro"]), np.sin(o["giro"])
-            ux, fr = np.array([co, si, 0]), np.array([si, -co, 0])
-            lado = min(w, h) * .6
-            p = np.array(o["pos"]) + fr * d / 2 + np.array([0, 0, h * .55])
-            up = np.array([0, 0, lado / 2])
+            ux, fr, up = np.array([co, si, 0]), np.array([si, -co, 0]), np.array([0, 0, lado / 2])
+            p = np.array(o["pos"]) + fr * d / 2 + ux * (hoja - w) / 2 + np.array([0, 0, h * alto])
             esq = np.array([p - ux * lado / 2 + up, p + ux * lado / 2 + up, p + ux * lado / 2 - up, p - ux * lado / 2 - up])
-            t = geo.rectificar(img, esq, e["marco"], e["f"], (1024, 1024), geo.cargar_mascara(o["mascara"]))
+            uv = geo.proyectar(esq, {k: np.array(v) for k, v in e["marco"].items()}, e["f"], img.shape[1], img.shape[0])
+            x, y = uv[:, 0], uv[:, 1]
+            px = abs(float(np.dot(x, np.roll(y, 1)) - np.dot(y, np.roll(x, 1)))) / 2
+            m = geo.cargar_mascara(o["mascara"])
+            t = geo.rectificar(img, esq, e["marco"], e["f"], (1024, 1024), m)
+            nota = px * float((t[..., 3] > 127).mean()) ** 8 * (.15 + t[..., :3].mean() / 255)
+            if mejor is None or nota > mejor[0]:
+                mejor = (nota, t, lado)
+        _, t, lado = mejor
+        try:
+            if (t[..., 3] <= 127).any() and (t[..., 3] > 127).any():   # lo tapado se rellena con la madera de al lado
+                from scipy import ndimage
+                _, (iy, ix) = ndimage.distance_transform_edt(ndimage.binary_dilation(t[..., 3] <= 127, iterations=12), return_indices=True)
+                t[..., :3] = t[iy, ix, :3]
             tex = _textura_flux(c, t[..., :3], t[..., 3] > 127,
                                 "Seamless tileable flat texture scan of this exact wood veneer, same wood species, same color and same visible grain, "
                                 "grain running vertically, one continuous wood surface, uniform diffuse lighting, no doors, no handles, no joints, no shadows.", "madera")
