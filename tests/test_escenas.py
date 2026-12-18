@@ -325,3 +325,39 @@ def test_hoja_de_revision_empareja_recorte_y_referencia(tmp_path):
     malas = objetos._revisar_hoja(NS(cerebro=NS(preguntar=preguntar), log=lambda *_: None), [t], tmp_path)
     assert malas == [t] and t["ajuste"] == "brown body, "
     assert visto["im"].getpixel((160, 160)) == (255, 0, 0) and visto["im"].getpixel((480, 160)) == (0, 0, 255)
+
+
+def test_restaurar_lmstudio_no_rompe_y_conserva_el_estado(tmp_path, monkeypatch):
+    import cerebro
+    g = cerebro.GestorLMStudio(str(tmp_path), log=lambda *_: None)
+    g.ESTADO = tmp_path / "estado.json"
+    g.ESTADO.write_text('[{"key": "m", "ctx": 8}]', encoding="utf-8")
+    monkeypatch.setattr(cerebro.time, "sleep", lambda s: None)
+    def mal(*a, **k):
+        raise RuntimeError("lms load: abortado")
+    g._run, g.cargados = mal, lambda: []
+    g.restaurar()
+    assert g.ESTADO.exists()
+    g._run = lambda *a, **k: ""
+    g.restaurar()
+    assert not g.ESTADO.exists()
+
+
+def test_factor_de_color_prudente_con_el_matiz():
+    import comparar
+    import numpy as np
+    f = comparar._factor(np.log([1.5, 1.0, 1 / 1.5]))
+    assert 1 < f[0] < 1.5 and abs(f[1] - 1) < 1e-6
+    assert comparar._factor(np.array([9.0, 9, 9])).max() == 1.8
+
+
+def test_igualar_contraste_solo_aumenta():
+    import materiales
+    import numpy as np
+    from PIL import Image
+    r = np.random.default_rng(0)
+    flojo = Image.fromarray(np.repeat(r.integers(118, 138, (128, 128, 1)), 3, 2).astype(np.uint8))
+    fuerte = np.repeat(r.integers(80, 176, (128, 128, 1)), 3, 2).astype(np.uint8)
+    m = np.ones((128, 128), bool)
+    assert np.asarray(materiales.igualar_contraste(flojo, fuerte, m)).std() > 1.8 * np.asarray(flojo).std()
+    assert abs(np.asarray(materiales.igualar_contraste(Image.fromarray(fuerte), np.asarray(flojo), m)).std() - fuerte.std()) < 2

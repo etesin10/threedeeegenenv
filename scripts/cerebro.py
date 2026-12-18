@@ -150,12 +150,20 @@ class GestorLMStudio:
         quiero = leer_json(self.ESTADO, [])
         if not quiero and por_defecto:
             quiero = [{"key": por_defecto, "ctx": None}]
-        hay = {(x["modelKey"], x.get("contextLength")) for x in self.cargados()}
-        if not all(any(q["key"] == k and q["ctx"] in (None, c) for k, c in hay) for q in quiero):
-            self._run("unload", "--all", timeout=120)
-            for q in quiero:
-                self.log(f"memoria: vuelvo a cargar {q['key']} en LM Studio")
-                self._run("load", q["key"], "-y", *(["-c", str(q["ctx"])] if q.get("ctx") else []))
+        for n in range(2):                             # que LM Studio falle no estropea una escena terminada
+            try:
+                hay = {(x["modelKey"], x.get("contextLength")) for x in self.cargados()}
+                if not all(any(q["key"] == k and q["ctx"] in (None, c) for k, c in hay) for q in quiero):
+                    self._run("unload", "--all", timeout=120)
+                    for q in quiero:
+                        self.log(f"memoria: vuelvo a cargar {q['key']} en LM Studio")
+                        self._run("load", q["key"], "-y", *(["-c", str(q["ctx"])] if q.get("ctx") else []))
+                break
+            except Exception as e:
+                self.log(f"aviso: no pude restaurar LM Studio ({str(e)[:150]})")
+                if n:
+                    return                             # el estado queda en disco para la proxima ejecucion
+                time.sleep(5)
         self.ESTADO.unlink(missing_ok=True)
 
 
