@@ -245,7 +245,8 @@ def objetos(c: Ctx, solo: set[str] | None = None) -> dict:
     tareas = []
     for a, insts, o in pend:
         med = [float(np.median([i["medidas"][k] for i in insts])) for k in range(3)]
-        t = {"asset": a, "inst": o, "desc": o.get("descripcion_corregida") or o["descripcion"], "tipo": o["tipo"], "medidas": med}
+        t = {"asset": a, "inst": o, "desc": o.get("descripcion_corregida") or o["descripcion"], "tipo": o["tipo"], "medidas": med,
+             "vecinos": [x["mascara"] for x in e["objetos"] if x is not o and (x["apoyo"] == "sobre" or x["plantilla"] == "mesa")]}
         usr = next((p for p in (c.entrada / "objetos").glob("*") if p.suffix.lower() in IMG_EXT and slug(p.stem) in (a, slug(o["tipo"]))), None)
         if usr:
             t["ref_usuario"] = str(usr)
@@ -267,7 +268,7 @@ def objetos(c: Ctx, solo: set[str] | None = None) -> dict:
             c.log(f"  [{n}/{len(tareas)}] generando {t['asset']} en 3D")
             try:
                 if not t.get("ref"):
-                    t["ref"] = str(ob.recorte(Image.open(c.referencia), t["inst"], c.tmp / "referencias" / f"{t['asset']}_recorte.png"))
+                    t["ref"] = str(ob.recorte(Image.open(c.referencia), t["inst"], c.tmp / "referencias" / f"{t['asset']}_recorte.png", vecinos=t["vecinos"]))
                 res[t["asset"]] = ob.generar_trellis(c, t, dirobj / t["asset"]) | {"ruta_real": "trellis", "ref": t["ref"]}
             except Exception as ex:
                 c.log(f"    {t['asset']}: {type(ex).__name__}: {str(ex)[:200]}")

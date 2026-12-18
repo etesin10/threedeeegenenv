@@ -433,3 +433,18 @@ def test_vocabulario_resuelve_nombres_que_compiten(tmp_path):
     dets = [d("chair", .95, A), d("armchair", .83, A), d("armchair", .53, B), d("chair", .46, B), d("stove", .79, C), d("bed", .76, A)]
     r = D.depurar(D.filtrar(dets, objs, True, .5), objs, True)
     assert sorted((x["etiqueta"], x["puntuacion"]) for x in r) == [("chair", .46), ("chair", .95), ("stove", .79)]
+
+
+def test_recorte_con_contexto_borra_a_los_vecinos(tmp_path):
+    import objetos
+    import numpy as np
+    from PIL import Image
+    for n, (a, b) in {"yo": (20, 50), "vecino": (60, 80)}.items():
+        m = np.zeros((100, 100), np.uint8)
+        m[20:80, a:b] = 255
+        Image.fromarray(m).save(tmp_path / f"{n}.png")
+    img = Image.new("RGB", (100, 100), (10, 120, 10))
+    o = {"tipo": "florero", "mascara": str(tmp_path / "yo.png"), "bbox": [20, 20, 80, 80]}
+    f = objetos.recorte(img, o, tmp_path / "r.png", margen=0, vecinos=[str(tmp_path / "vecino.png")])
+    r = np.asarray(Image.open(f))
+    assert r[512, 200, 1] < 130 and r[512, 900].min() > 250

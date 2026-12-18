@@ -19,6 +19,7 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageOps
+from scipy import ndimage
 
 import geometria as geo
 import materiales as mt
@@ -91,7 +92,7 @@ def copiar_asset(clave_dir: Path, destino: Path, nombre: str) -> dict:
 
 
 # ------------------------------------------------------------------ referencias
-def recorte(img: Image.Image, o: dict, destino: Path, lado=1024, margen=.12) -> Path:
+def recorte(img: Image.Image, o: dict, destino: Path, lado=1024, margen=.12, vecinos=()) -> Path:
     """Recorte cuadrado del objeto, con todo lo demas en blanco."""
     m = geo.cargar_mascara(o["mascara"])
     x0, y0, x1, y1 = o["bbox"]
@@ -100,6 +101,8 @@ def recorte(img: Image.Image, o: dict, destino: Path, lado=1024, margen=.12) -> 
     a = np.asarray(img.convert("RGB")).copy()
     if o["tipo"] not in CON_CONTEXTO:
         a[~m] = 255
+    for v in vecinos:                                  # los de al lado no son parte del objeto
+        a[ndimage.binary_dilation(geo.cargar_mascara(v), iterations=3) & ~m] = 255
     lienzo = Image.new("RGB", (t, t), "white")
     sub = Image.fromarray(a).crop((x0, y0, x1, y1))
     lienzo.paste(sub, (t // 2 - (cx - x0), t // 2 - (cy - y0)))
@@ -129,7 +132,7 @@ def generar_referencias(ctx, tareas: list[dict], img: Image.Image, carpeta: Path
             return
         ctx.usar_comfy()
         for t in pend:
-            crudo = recorte(img, t["inst"], carpeta / f"{t['asset']}_recorte.png")
+            crudo = recorte(img, t["inst"], carpeta / f"{t['asset']}_recorte.png", vecinos=t.get("vecinos") or ())
             usuario = t.get("ref_usuario")
             up = ctx.comfy.upload_image(Path(usuario) if usuario else crudo)
             mejor = None
