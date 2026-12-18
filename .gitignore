@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+01_entrada/*/*
+!01_entrada/*/notas.txt
+!01_entrada/.gitkeep
+salida/*
+library/objetos/*
+library/materiales/*
+logs/*
+!**/.gitkeep
+*.safetensors
+.env
+*.key

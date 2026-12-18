@@ -1,0 +1,352 @@
+"""Etapas 2 y 4: referencia limpia por objeto y construccion de cada modelo.
+
+Rutas: plantilla (Blender parametrico) | plano/tela (geometria simple + foto rectificada) |
+       trellis (FLUX.2 edita el recorte -> TRELLIS.2 -> limpieza de Pipeline3D) |
+       codigo (el LLM escribe el modelo; si no hay LLM o falla dos veces -> trellis)
+Los resultados van a library/objetos/<tipo>_<hash> y se reutilizan entre escenas.
+"""
+from __future__ import annotations
+
+import ast
+import copy
+import hashlib
+import json
+import shutil
+import subprocess
+import time
+from pathlib import Path
+
+import numpy as np
+from PIL import Image, ImageDraw
+
+import geometria as geo
+import materiales as mt
+from comun import D_LIB, D_LOG, ROOT, BlenderError, blender, guardar_json, leer_json, slug
+
+S_CONSTRUIR = ROOT / "scripts" / "blender" / "construir_objeto.py"
+VERSION = 3                                             # subirla invalida la biblioteca
+
+PROMPT_REF = ("Product photo of one single {desc}, the complete object fully visible, {extra}reconstruct any hidden or cropped parts, "
+              "same design, shape, colors and materials as the input image, front three-quarter view from slightly above, centered, "
+              "plain pure white background, soft even studio lighting, no shadows, nothing else in the image.")
+
+PROMPT_HOJA = """La imagen es una hoja con {n} referencias numeradas. Cada una debe mostrar UN solo objeto completo, aislado sobre fondo blanco,
+listo para generar un modelo 3D. Lo que se espera en cada numero:
+{lista}
+Marca como malas SOLO las que tengan un defecto claro: objeto equivocado, partes cortadas o que faltan, varios objetos o fondo con escena.
+Responde: {{"malas": [{{"numero": 1, "problema": "...", "ajuste": "frase corta en ingles para corregir el prompt"}}]}}"""
+
+PROMPT_CODIGO = """Escribe una funcion Python para Blender 5 que modele: {desc}
+Firma exacta: def construir(w, d, h):  -> devuelve la lista de objetos de malla creados. Unidades: metros.
+Reglas:
+- Base centrada en (0,0,0), ancho w en X, frente hacia -Y, fondo d en Y, altura h en Z. Medidas pedidas: w={w:.3f}, d={d:.3f}, h={h:.3f}.
+- Solo puedes importar bpy, bmesh, math y mathutils. No uses archivos, red, render ni bpy.ops salvo bpy.ops.mesh.primitive_* y bpy.ops.object.
+- Pieza a pieza (cada parte, un objeto), con biseles pequenos y 1500-15000 triangulos en total.
+- A cada objeto asignale un material con nombre que describa la pieza, en minusculas (p.ej. cuerpo, metal, vidrio, negro), creado con bpy.data.materials.new.
+- Vincula cada objeto a bpy.context.scene.collection.
+{error}"""
+
+
+# ------------------------------------------------------------------ biblioteca
+def huella(*partes) -> str:
+    h = hashlib.sha1(str(VERSION).encode())
+    for p in partes:
+        h.update(p if isinstance(p, bytes) else json.dumps(p, sort_keys=True, default=str).encode())
+    return h.hexdigest()[:10]
+
+
+def en_biblioteca(clave: str) -> Path | None:
+    d = D_LIB / "objetos" / clave
+    return d if (d / "stats.json").exists() and list(d.glob("SM_*.glb")) else None
+
+
+def copiar_asset(clave_dir: Path, destino: Path, nombre: str) -> dict:
+    """Copia de la biblioteca a la escena renombrando al nombre del asset."""
+    destino.mkdir(parents=True, exist_ok=True)
+    viejo = next(clave_dir.glob("SM_*.glb")).stem[3:]
+    for f in clave_dir.rglob("*"):
+        if f.is_file() and f.suffix != ".json":
+            r = f.relative_to(clave_dir)
+            d = destino / r.parent / (r.name if r.parent.name == "texturas" else r.name.replace(viejo, nombre))
+            d.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(f, d)
+    shutil.copy2(clave_dir / "stats.json", destino / "stats.json")
+    return {"glb": str(destino / f"SM_{nombre}.glb"), "fbx": str(destino / f"SM_{nombre}.fbx"),
+            "stats": leer_json(clave_dir / "stats.json", {})}
+
+
+# ------------------------------------------------------------------ referencias
+def recorte(img: Image.Image, o: dict, destino: Path, lado=1024, margen=.12) -> Path:
+    """Recorte cuadrado del objeto, con todo lo demas en blanco."""
+    m = geo.cargar_mascara(o["mascara"])
+    x0, y0, x1, y1 = o["bbox"]
+    t = int(max(x1 - x0, y1 - y0) * (1 + 2 * margen))
+    cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
+    a = np.asarray(img.convert("RGB")).copy()
+    a[~m] = 255
+    lienzo = Image.new("RGB", (t, t), "white")
+    sub = Image.fromarray(a).crop((x0, y0, x1, y1))
+    lienzo.paste(sub, (t // 2 - (cx - x0), t // 2 - (cy - y0)))
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    lienzo.resize((lado, lado), Image.LANCZOS).save(destino)
+    return destino
+
+
+def mejor_instancia(insts: list[dict], W, H) -> dict:
+    """La instancia mas visible: puntuacion x tamano, penalizando las cortadas por el encuadre."""
+    def nota(o):
+        b = o["bbox"]
+        corte = sum((b[0] <= 2, b[1] <= 2, b[2] >= W - 2, b[3] >= H - 2))
+        return o["puntuacion"] ** 2 * o["area"] ** .5 * (.6 ** corte)
+    return max(insts, key=nota)
+
+
+def generar_referencias(ctx, tareas: list[dict], img: Image.Image, carpeta: Path) -> None:
+    """FLUX.2 edita cada recorte. Reglas + (si hay LLM) una hoja de contactos en una sola consulta."""
+    import workflows
+    from checks import check_reference
+    from comfy_client import Comfy
+    cfg = ctx.cfg_p3d
+    pend = tareas
+    for ronda in range(2):
+        if not pend:
+            return
+        ctx.usar_comfy()
+        for t in pend:
+            crudo = recorte(img, t["inst"], carpeta / f"{t['asset']}_recorte.png")
+            usuario = t.get("ref_usuario")
+            up = ctx.comfy.upload_image(Path(usuario) if usuario else crudo)
+            mejor = None
+            for k in range(2):
+                wf = workflows.flux_reference(cfg, PROMPT_REF.format(desc=t["desc"], extra=t.get("ajuste", "")),
+                                              ctx.cfg["agente"]["semilla"] + 10 * ronda + k, f"escenas3d/{t['asset']}_ref", up)
+                try:
+                    r = ctx.comfy.collect(ctx.comfy.run(wf, cfg["comfyui"]["timeout_referencia_s"]), (".png",))
+                except Exception as e:
+                    ctx.log(f"    FLUX fallo en {t['asset']}: {str(e)[:150]}")
+                    continue
+                if not r:
+                    continue
+                p = Comfy.copy_to(r[-1], carpeta / f"{t['asset']}_ref{ronda}{k}.png")
+                prob, _ = check_reference(p)
+                if mejor is None or len(prob) < mejor[1]:
+                    mejor = (p, len(prob), prob)
+                if not prob:
+                    break
+            t["ref"], t["ref_problemas"] = (str(mejor[0]), mejor[2]) if mejor else (str(crudo), ["FLUX no disponible: uso el recorte"])
+            ctx.log(f"    referencia {t['asset']}: {t['ref_problemas'] or 'ok'}")
+        if ronda or not ctx.cerebro.disponible:
+            return
+        pend = _revisar_hoja(ctx, tareas, carpeta)
+
+
+def _revisar_hoja(ctx, tareas, carpeta) -> list[dict]:
+    n = len(tareas)
+    col = min(4, n)
+    L = 384
+    hoja = Image.new("RGB", (col * L, ((n - 1) // col + 1) * L), "white")
+    dib = ImageDraw.Draw(hoja)
+    for i, t in enumerate(tareas):
+        x, y = i % col * L, i // col * L
+        hoja.paste(Image.open(t["ref"]).convert("RGB").resize((L, L)), (x, y))
+        dib.rectangle((x, y, x + L - 1, y + L - 1), outline="gray")
+        dib.text((x + 8, y + 4), str(i + 1), fill="red", font_size=36)
+    p = carpeta / "hoja_referencias.png"
+    hoja.save(p)
+    r = ctx.cerebro.preguntar("revisor", PROMPT_HOJA.format(n=n, lista="\n".join(f"{i + 1}: {t['desc']}" for i, t in enumerate(tareas))), [p])
+    malas = []
+    for m in (r or {}).get("malas") or []:
+        try:
+            t = tareas[int(m["numero"]) - 1]
+        except (KeyError, ValueError, TypeError, IndexError):
+            continue
+        t["ajuste"] = str(m.get("ajuste") or "")[:160].rstrip(". ") + ", "
+        ctx.log(f"    el revisor rechaza {t['asset']}: {str(m.get('problema'))[:120]}")
+        malas.append(t)
+    return malas
+
+
+# ------------------------------------------------------------------ TRELLIS
+def generar_trellis(ctx, t: dict, carpeta: Path) -> dict:
+    """Referencia -> malla texturizada, reutilizando el workflow y la limpieza de Pipeline3D."""
+    import workflows
+    from checks import check_mesh
+    cfg = copy.deepcopy(ctx.cfg_p3d)
+    alto = max(t["medidas"][2], .02)
+    tam = "grande" if max(t["medidas"]) > .7 else "mediano" if max(t["medidas"]) > .25 else "pequeno"
+    tri = ctx.cfg["objetos"]["triangulos"][tam]
+    cfg["mid_poly"].update(triangulos_objetivo=tri, triangulos_max=int(tri * 1.2), triangulos_min=int(tri * .4))
+    cfg["trellis"]["resolucion_forma"] = ctx.cfg["objetos"]["resolucion_forma"]
+    cfg["texturas"]["resolucion"] = ctx.cfg["objetos"]["textura"] if tam != "pequeno" else 1024
+    clave = f"{slug(t['tipo'])}_{huella(Path(t['ref']).read_bytes(), tri, cfg['trellis'], cfg['texturas'])}"
+    d = en_biblioteca(clave)
+    if d:
+        ctx.log(f"    {t['asset']}: ya estaba en la biblioteca ({clave})")
+        return copiar_asset(d, carpeta, t["asset"]) | {"clave": clave}
+    ultimo = "sin intentos"
+    for n in range(ctx.cfg["agente"]["max_reintentos_objeto"] + 1):
+        ctx.usar_comfy()
+        ctx.comfy.free_memory()
+        t0 = time.time()
+        try:
+            up = ctx.comfy.upload_image(Path(t["ref"]))
+            wf = workflows.trellis_textured(cfg, up, ctx.cfg["agente"]["semilla"] + 7 * n, f"escenas3d/{t['asset']}")
+            g = ctx.comfy.collect(ctx.comfy.run(wf, cfg["comfyui"]["timeout_3d_s"]), (".glb",))
+            if not g:
+                raise RuntimeError("TRELLIS no devolvio GLB")
+        except Exception as e:
+            ultimo = str(e)[:200]
+            ctx.log(f"    TRELLIS fallo en {t['asset']}: {ultimo}")
+            continue
+        prob, _ = check_mesh(g[-1], {**cfg, "motor_3d": "trellis"})
+        ctx.log(f"    {t['asset']}: TRELLIS {time.time() - t0:.0f} s {prob or ''}")
+        if prob and n < ctx.cfg["agente"]["max_reintentos_objeto"]:
+            ultimo = "; ".join(prob)
+            continue
+        lib = D_LIB / "objetos" / clave
+        cmd = [ctx.cfg["blender"]["exe"], "-b", "--factory-startup", "-P", str(Path(ctx.cfg["pipeline3d"]) / "scripts/blender_cleanup.py"), "--",
+               str(g[-1]), str(lib), t["asset"], str(alto * 100), str(int(tri * 1.2)), "1", "1", "35"]
+        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=ctx.cfg["blender"]["timeout_s"])
+        (D_LOG / f"limpieza_{t['asset']}.log").write_text(r.stdout + r.stderr, encoding="utf-8")
+        if en_biblioteca(clave):
+            shutil.copy2(t["ref"], lib / "referencia.png")
+            return copiar_asset(lib, carpeta, t["asset"]) | {"clave": clave}
+        ultimo = "la limpieza en Blender no exporto"
+    raise RuntimeError(ultimo)
+
+
+# ------------------------------------------------------------------ plantillas, planos y codigo del LLM
+def especificacion(ctx, o: dict, img: np.ndarray, escena: dict, carpeta: Path, bib, extra: dict) -> dict:
+    """Especificacion para construir_objeto.py de las rutas plantilla, plano y tela."""
+    w, d, h = o["medidas"]
+    if o["ruta"] in ("plano", "tela"):
+        tex = textura_foto(o, img, escena, carpeta / "texturas")
+        mats = {"foto": {"color": [.8, .8, .8], "tex": {"base": str(tex)}, "alfa": True, "rug": .85},
+                "canto": {"color": [.8, .78, .72], "rug": .8}, "barra": {"color": [.75, .7, .6], "metal": .6, "rug": .4}}
+        if o["ruta"] == "plano" and o["apoyo"] == "pared":   # colgado: se construye tumbado y se levanta al colocar
+            return {"nombre": o["asset"], "salida": str(carpeta), "plantilla": "tela", "medidas": [w, .004, h], "params": {}, "materiales": mats}
+        return {"nombre": o["asset"], "salida": str(carpeta), "plantilla": o["ruta"], "medidas": [w, d, h],
+                "params": {"alfa": True}, "materiales": mats}
+    mats, params = mt.para_objeto(o, img, bib, carpeta / "texturas", extra)
+    return {"nombre": o["asset"], "salida": str(carpeta), "plantilla": o["plantilla"] or "generica", "medidas": [w, d, h],
+            "params": {**params, **(o.get("params") or {})}, "materiales": mats}
+
+
+def textura_foto(o: dict, img: np.ndarray, e: dict, destino: Path, px_m=1600) -> Path:
+    """Lee de la foto la textura de un objeto plano (perspectiva corregida) con alfa de su mascara."""
+    w, d, h = o["medidas"]
+    c, s = np.cos(o["giro"]), np.sin(o["giro"])
+    p = np.array(o["pos"])
+    ux = np.array([c, s, 0])
+    if o["ruta"] == "tela" or o["apoyo"] == "pared":
+        uy, alto, base = np.array([0, 0, 1.0]), h, p
+        esq = [base - ux * w / 2 + uy * alto, base + ux * w / 2 + uy * alto, base + ux * w / 2, base - ux * w / 2]
+    else:
+        uy, alto = np.array([-s, c, 0]), d
+        esq = [p - ux * w / 2 + uy * d / 2, p + ux * w / 2 + uy * d / 2, p + ux * w / 2 - uy * d / 2, p - ux * w / 2 - uy * d / 2]
+    k = min(px_m, 1600 / max(w, alto))
+    tam = (max(64, int(w * k)), max(64, int(alto * k)))
+    m = geo.cargar_mascara(o["mascara"])
+    t = geo.rectificar(img, np.array(esq), e["marco"], e["f"], tam, m)
+    rgb, al = t[..., :3].copy(), t[..., 3] > 110
+    if al.any():                                       # lo que no se ve en la foto se rellena con lo visible
+        al2 = al
+        if o["ruta"] == "tela":
+            col_ok = np.where(al.mean(0) > .35)[0]
+            if len(col_ok) and (col_ok[0] > 3 or col_ok[-1] < tam[0] - 4) and any((o.get("cortado") or {}).values()):
+                a, b = col_ok[0], col_ok[-1]
+                idx = np.arange(tam[0])
+                per = max(2 * (b - a), 1)
+                q = (idx - a) % per
+                idx = a + np.where(q > b - a, per - q, q)   # espejo
+                rgb, al2 = rgb[:, idx], al[:, idx]
+        from scipy import ndimage
+        al2 = ndimage.binary_closing(np.pad(al2, 12), iterations=8)[12:-12, 12:-12] | al2
+        _, (iy, ix) = ndimage.distance_transform_edt(~ndimage.binary_erosion(al2, iterations=2, border_value=1), return_indices=True)
+        rgb = rgb[iy, ix]
+        al = al2
+    destino.mkdir(parents=True, exist_ok=True)
+    f = destino / f"T_{o['asset']}_BaseColor.png"
+    Image.fromarray(np.dstack([rgb, (al * 255).astype(np.uint8)])).save(f)
+    return f
+
+
+PERMITIDOS = {"bpy", "bmesh", "math", "mathutils"}
+VETADOS = {"exec", "eval", "open", "compile", "__import__", "input", "globals", "locals", "vars", "getattr", "setattr", "delattr", "breakpoint"}
+VETADOS_ATTR = {"wm", "save_as_mainfile", "open_mainfile", "read_factory_settings", "script", "text", "render", "app", "utils", "handlers",
+                "export_scene", "import_scene", "preferences", "libraries", "driver_add", "save", "save_render", "load", "path", "msgbus"}
+
+
+def validar_codigo(c: str) -> str | None:
+    """Motivo de rechazo, o None. El codigo del LLM solo puede crear geometria."""
+    try:
+        arbol = ast.parse(c)
+    except SyntaxError as e:
+        return f"error de sintaxis: {e}"
+    if not any(isinstance(n, ast.FunctionDef) and n.name == "construir" for n in arbol.body):
+        return "falta la funcion construir(w, d, h)"
+    for n in ast.walk(arbol):
+        if isinstance(n, ast.Import) and any(a.name.split(".")[0] not in PERMITIDOS for a in n.names):
+            return "solo se permite importar bpy, bmesh, math y mathutils"
+        if isinstance(n, ast.ImportFrom) and (n.module or "").split(".")[0] not in PERMITIDOS:
+            return "solo se permite importar bpy, bmesh, math y mathutils"
+        if isinstance(n, ast.Name) and (n.id in VETADOS or n.id.startswith("__")):
+            return f"nombre no permitido: {n.id}"
+        if isinstance(n, ast.Attribute) and (n.attr in VETADOS_ATTR or n.attr.startswith("__")):
+            return f"atributo no permitido: {n.attr}"
+    return None
+
+
+def generar_codigo(ctx, t: dict, carpeta: Path, img: np.ndarray) -> dict | None:
+    """El LLM programa el modelo. None => usar TRELLIS."""
+    w, d, h = t["medidas"]
+    error = ""
+    for n in range(2):
+        c = ctx.cerebro.programar(PROMPT_CODIGO.format(desc=t["desc"], w=w, d=d, h=h, error=error))
+        if not c:
+            return None
+        carpeta.mkdir(parents=True, exist_ok=True)
+        f = carpeta / f"modelo_{n}.py"
+        f.write_text(c, encoding="utf-8")
+        motivo = validar_codigo(c)
+        if not motivo:
+            col = mt.color_mascara(img, geo.cargar_mascara(t["inst"]["mascara"]))
+            mats = {"cuerpo": {"color": col, "rug": .5}, "metal": mt.CROMO, "negro": mt.NEGRO}
+            esp = {"nombre": t["asset"], "salida": str(carpeta), "codigo": str(f), "medidas": t["medidas"], "materiales": mats}
+            try:
+                blender(ctx.cfg, S_CONSTRUIR, guardar_json(carpeta / "espec.json", esp), log_nombre=f"codigo_{t['asset']}", timeout=180)
+                st = leer_json(carpeta / "stats.json", {})
+                if 12 <= st.get("triangulos", 0) <= 200000:
+                    ctx.log(f"    {t['asset']}: modelo escrito por el LLM ({st['triangulos']} triangulos)")
+                    return {"glb": str(carpeta / f"SM_{t['asset']}.glb"), "fbx": str(carpeta / f"SM_{t['asset']}.fbx"), "stats": st, "ruta_real": "codigo"}
+                motivo = f"malla con {st.get('triangulos', 0)} triangulos"
+            except BlenderError as e:
+                motivo = str(e)[-500:]
+        ctx.log(f"    codigo de {t['asset']} rechazado: {motivo[:140]}")
+        error = f"Tu intento anterior fallo con: {motivo}\nCorrigelo."
+    return None
+
+
+# ------------------------------------------------------------------ ajuste de pose con la malla real
+def ajustar_instancias(insts: list[dict], glb: str, escena: dict, prof: np.ndarray, log=print) -> None:
+    """Coloca cada instancia: giro, posicion y (si va al suelo) escala comun, por silueta y profundidad."""
+    pts = geo.puntos_malla(glb)
+    mesas = [o for o in escena["objetos"] if o["plantilla"] == "mesa"]
+    esc = []
+    for o in insts:
+        m = geo.cargar_mascara(o["mascara"])
+        chico = o["apoyo"] == "sobre"
+        radio = max(.03, min(.22, .45 * max(o["medidas"][:2])))
+        giros = np.radians(np.arange(0, 360, 30))
+        r = geo.ajustar_pose(pts, m, prof, escena["marco"], escena["f"], o["pos"], 1.0, giros, radio=radio,
+                             escalas=(.95, 1.0, 1.05) if not chico else (.92, 1.0, 1.08))
+        g = r["giro"]
+        if o.get("mira_a") and mesas:                  # una silla mira a la mesa si la foto no lo contradice
+            t = min(mesas, key=lambda t: np.hypot(t["pos"][0] - o["pos"][0], t["pos"][1] - o["pos"][1]))
+            o["hacia_mesa"] = round(float(np.degrees(np.arctan2(t["pos"][1] - r["y"], t["pos"][0] - r["x"]))), 1)
+        o["pos"][0], o["pos"][1], o["giro"], o["ajuste"] = r["x"], r["y"], g, r["puntuacion"]
+        esc.append((r["escala"], r["puntuacion"]))
+        log(f"    {o['instancia']}: encaje {r['puntuacion']:.2f}, giro {np.degrees(g):.0f}, escala {r['escala']:.2f}")
+    e = float(np.average([a for a, _ in esc], weights=[max(b, .05) ** 2 for _, b in esc]))
+    for o in insts:                                    # objetos iguales, mismo tamano
+        o["escala"] = float(np.clip(e, .75, 1.3))

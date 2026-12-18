@@ -1,0 +1,204 @@
+"""Materiales: colores medidos en la foto + texturas CC0 de Poly Haven (cacheadas) tenidas a ese color.
+
+Todo acaba en imagenes y constantes (nada procedural) para que FBX/GLB y Unreal lo reciban igual.
+"""
+from __future__ import annotations
+
+import hashlib
+from pathlib import Path
+
+import numpy as np
+import requests
+from PIL import Image
+
+import geometria as geo
+from comun import D_LIB, guardar_json, leer_json, slug
+
+CAB = {"User-Agent": "Escenas3D/1.0"}
+API = "https://api.polyhaven.com"
+
+# familia -> (ids de Poly Haven por preferencia, metros por repeticion, rugosidad, metal, girar veta)
+FAMILIAS = {
+    "madera": (["oak_veneer_02", "oak_veneer_03", "fine_grained_wood"], 0.9, .42, 0, False),
+    "madera_suelo": (["laminate_floor_02", "laminate_floor_03"], 1.6, .5, 0, False),
+    "yeso": (["plastered_wall_04", "plastered_wall_02"], 2.0, .85, 0, False),
+    "vinilo": (["old_linoleum_flooring_01", "linoleum_brown"], 1.5, .45, 0, False),
+    "baldosa": (["floor_tiles_06", "interior_tiles"], 1.6, .35, 0, False),
+    "alfombra": (["dirty_carpet", "fabric_pattern_05"], 1.5, .95, 0, False),
+    "hormigon": (["concrete_floor_worn_001", "rough_concrete"], 2.0, .8, 0, False),
+    "ladrillo": (["red_brick_03", "brick_wall_04"], 2.0, .85, 0, False),
+}
+PALABRAS = [("madera_suelo", ("wood floor", "parquet", "laminate floor", "hardwood", "plank")), ("vinilo", ("vinyl", "linoleum", "vinilo", "linoleo")),
+            ("baldosa", ("tile", "ceramic", "baldosa", "azulejo")), ("alfombra", ("carpet", "moqueta")), ("hormigon", ("concrete", "cement", "hormigon")),
+            ("ladrillo", ("brick", "ladrillo")), ("madera", ("wood", "oak", "walnut", "pine", "madera", "roble")), ("yeso", ("plaster", "paint", "drywall", "yeso", "pintura"))]
+
+
+def familia_de(texto: str, defecto: str | None = None) -> str | None:
+    t = texto.lower()
+    return next((f for f, ps in PALABRAS if any(p in t for p in ps)), defecto)
+
+
+# ------------------------------------------------------------------ color
+def a_lineal(c):
+    c = np.asarray(c, float)
+    return np.where(c <= .04045, c / 12.92, ((c + .055) / 1.055) ** 2.4)
+
+
+def a_srgb(c):
+    c = np.clip(np.asarray(c, float), 0, 1)
+    return np.where(c <= .0031308, c * 12.92, 1.055 * c ** (1 / 2.4) - .055)
+
+
+def color_mascara(img: np.ndarray, m: np.ndarray, pct=(35, 85)) -> list[float]:
+    """Color sRGB 0..1 representativo: media de la banda de luminancia media-alta (ni sombras ni brillos)."""
+    p = img[geo.erosionar(m, 2)].astype(float) / 255
+    if not len(p):
+        return [.6, .6, .6]
+    l = p @ [.2126, .7152, .0722]
+    a, b = np.percentile(l, pct)
+    return p[(l >= a) & (l <= b)].mean(0).tolist()
+
+
+def colores_dominantes(img: np.ndarray, m: np.ndarray, k=3) -> list[list[float]]:
+    from scipy.cluster.vq import kmeans2
+    p = img[geo.erosionar(m, 2)].astype(float) / 255
+    if len(p) < 50:
+        return [[.6, .6, .6]] * k
+    p = p[np.random.default_rng(0).choice(len(p), min(len(p), 5000), replace=False)]
+    c, et = kmeans2(p, k, minit="++", seed=0)
+    return c[np.argsort(-np.bincount(et, minlength=k))].tolist()
+
+
+# ------------------------------------------------------------------ Poly Haven
+class Biblioteca:
+    def __init__(self, cfg: dict, log=print):
+        self.cfg, self.log = cfg["materiales"], log
+        self.dir = D_LIB / "materiales"
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self.sin_red = not self.cfg.get("polyhaven", True)
+
+    def _mb(self) -> float:
+        return sum(f.stat().st_size for f in self.dir.glob("*/ph_*")) / 1e6
+
+    def textura(self, pid: str) -> dict | None:
+        """Mapas base/rough/normal de Poly Haven, desde la cache o descargados. None si no hay red o cupo."""
+        d = self.dir / pid
+        idx = leer_json(d / "indice.json")
+        if idx and all((d / f).exists() for f in idx["mapas"].values()):
+            return {k: str(d / f) for k, f in idx["mapas"].items()}
+        if self.sin_red:
+            return None
+        if self._mb() > self.cfg.get("limite_total_mb", 200) - 15:
+            self.log("  materiales: cupo de descargas alcanzado; sigo con colores lisos")
+            return None
+        try:
+            fs = requests.get(f"{API}/files/{pid}", headers=CAB, timeout=20)
+            fs.raise_for_status()
+            fs, res, mapas = fs.json(), self.cfg.get("resolucion", "1k"), {}
+            for rol, claves in (("base", ("Diffuse", "diffuse")), ("rough", ("Rough",)), ("normal", ("nor_gl",))):
+                k = next((c for c in claves if c in fs), None)
+                if not k or res not in fs[k] or "jpg" not in fs[k][res]:
+                    continue
+                a = fs[k][res]["jpg"]
+                r = requests.get(a["url"], headers=CAB, timeout=60)
+                r.raise_for_status()
+                if hashlib.md5(r.content).hexdigest() != a["md5"]:
+                    raise ValueError(f"descarga corrupta de {pid}/{k}")
+                d.mkdir(exist_ok=True)
+                (d / f"ph_{rol}.jpg").write_bytes(r.content)
+                mapas[rol] = f"ph_{rol}.jpg"
+            if "base" not in mapas:
+                return None
+            guardar_json(d / "indice.json", {"id": pid, "licencia": "CC0", "origen": f"https://polyhaven.com/a/{pid}", "mapas": mapas})
+            self.log(f"  materiales: {pid} (Poly Haven, CC0)")
+            return {k: str(d / f) for k, f in mapas.items()}
+        except Exception as e:
+            self.log(f"  materiales: sin {pid} ({type(e).__name__}); uso alternativa")
+            if isinstance(e, requests.ConnectionError):
+                self.sin_red = True
+            return None
+
+    def familia(self, nombre: str, color: list[float], destino: Path, fuerza=.9) -> dict:
+        """Especificacion de material de una familia, con la textura tenida al color dado."""
+        ids, esc, rug, metal, girar = FAMILIAS[nombre]
+        for pid in ids:
+            t = self.textura(pid)
+            if t:
+                base = tenir(Path(t["base"]), color, destino / f"T_{slug(nombre)}_{_h(color)}.jpg", fuerza)
+                return {"color": color, "tex": {**t, "base": str(base)}, "escala_m": esc, "rug": rug, "metal": metal,
+                        "girar": girar, "familia": nombre, "origen": pid}
+        return {"color": color, "rug": rug, "metal": metal, "familia": nombre}
+
+
+def _h(c) -> str:
+    return "".join(f"{int(np.clip(x, 0, 1) * 255):02x}" for x in c[:3])
+
+
+def tenir(src: Path, color, dst: Path, fuerza=1.0) -> Path:
+    """Multiplica la textura (en lineal) para que su media sea `color`, conservando la variacion."""
+    if dst.exists():
+        return dst
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    t = a_lineal(np.asarray(Image.open(src).convert("RGB"), float) / 255)
+    g = (a_lineal(color[:3]) / np.maximum(t.reshape(-1, 3).mean(0), 1e-3)) ** fuerza
+    Image.fromarray((a_srgb(t * g) * 255).astype(np.uint8)).save(dst, quality=93)
+    return dst
+
+
+def hacer_mosaico(img: Image.Image, mezcla=.18) -> Image.Image:
+    """Vuelve repetible una imagen fundiendo los bordes opuestos."""
+    a = np.asarray(img.convert("RGB"), float)
+    for eje in (0, 1):
+        n = a.shape[eje]
+        k = int(n * mezcla)
+        a = np.moveaxis(a, eje, 0)
+        t = np.linspace(0, 1, k)[:, None, None]
+        cabeza = a[:k] * t + a[n - k:] * (1 - t)        # el principio continua el final
+        a = np.concatenate([cabeza, a[k:n - k]], 0)
+        a = np.moveaxis(a, 0, eje)
+    return Image.fromarray(np.clip(a, 0, 255).astype(np.uint8)).resize(img.size, Image.LANCZOS)
+
+
+# ------------------------------------------------------------------ materiales por plantilla
+CROMO = {"color": [.82, .82, .83], "metal": 1.0, "rug": .14}
+NEGRO = {"color": [.045, .042, .04], "rug": .32}
+BRONCE = {"color": [.20, .15, .11], "metal": .9, "rug": .42}
+METALICO = ("chrome", "metal", "steel", "cromo", "dinette", "acero")
+
+
+def para_objeto(o: dict, img: np.ndarray, bib: Biblioteca, destino: Path, colores_escena: dict) -> tuple[dict, dict]:
+    """(materiales por hueco, params extra) de un objeto de plantilla."""
+    m = geo.cargar_mascara(o["mascara"])
+    c = color_mascara(img, m)
+    desc, pl = o.get("descripcion", "").lower(), o["plantilla"]
+    if pl in ("armario", "estanteria", "puerta"):
+        fam = familia_de(desc, "madera")
+        pintado = any(x in desc for x in ("white", "painted", "blanco", "pintad")) and "wood" not in desc and "oak" not in desc
+        mad = {"color": c, "rug": .45} if pintado or fam not in ("madera",) else bib.familia("madera", c, destino)
+        # la veta de las texturas corre en U; en puertas va en vertical
+        mat = {"cuerpo": mad, "frente": {**mad, "girar": not mad.get("girar", False)}, "marco": mad, "tirador": BRONCE,
+               "zocalo": NEGRO, "encimera": {"color": colores_escena.get("encimera", [.62, .42, .32]), "rug": .38}, "metal": CROMO}
+        return mat, {}
+    if pl == "mesa":
+        dinette = any(x in desc for x in METALICO) or _metalica(img, m)
+        top = {"color": c, "rug": .3}
+        if not dinette:
+            mad = bib.familia("madera", c, destino)
+            return {"cuerpo": mad, "tablero": mad, "patas": mad}, {"estilo": "madera"}
+        return ({"cuerpo": CROMO, "tablero": top, "canto": {**CROMO, "rug": .2}, "patas": CROMO, "bajo": NEGRO, "goma": NEGRO},
+                {"estilo": "dinette"})
+    esmalte = {"color": c, "rug": .28}
+    return ({"cuerpo": esmalte, "negro": NEGRO, "metal": CROMO, "panel": {"color": [.10, .085, .075], "rug": .25},
+             "esfera": {"color": [.75, .72, .62], "rug": .4}, "tirador": {"color": [.16, .11, .085], "rug": .35},
+             "encimera": esmalte}, {})
+
+
+def _metalica(img, m) -> bool:
+    """Sin LLM: en la mitad inferior de una mesa cromada abundan grises poco saturados y con mucho contraste."""
+    ys, xs = np.where(m)
+    if len(ys) < 200:
+        return False
+    s = ys > np.percentile(ys, 55)
+    p = img[ys[s], xs[s]].astype(float) / 255
+    sat = (p.max(1) - p.min(1)) / np.maximum(p.max(1), .05)
+    return bool(np.median(sat) < .42 and p.max(1).std() > .17)

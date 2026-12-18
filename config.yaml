@@ -1,0 +1,96 @@
+# ============================================================
+#  Escenas3D - configuracion
+#  Foto(s) o texto de un escenario -> escena 3D con objetos separados para Unreal
+# ============================================================
+
+# Proyecto del que se reutilizan modulos (comfy_client, workflows, checks, memoria, blender_cleanup).
+# Solo se LEE: Escenas3D nunca escribe dentro de Pipeline3D.
+pipeline3d: C:/Users/ETE/Desktop/Pipeline3D
+
+# --- Cerebro (LLM) -----------------------------------------------------------
+#   lmstudio : modelos locales de LM Studio (gratis)
+#   openai   : cualquier API compatible con OpenAI (OpenAI, Ollama, OpenRouter, vLLM, Gemini...)
+#   claude   : API de Anthropic
+#   ninguno  : sin LLM; vocabulario + catalogo + medidas de la foto
+# Cambiar al vuelo:  Escena.cmd --llm ninguno
+# Las claves van SOLO en variables de entorno (clave_env), nunca en este archivo.
+llm:
+  proveedor: lmstudio
+  timeout_s: 900
+  proveedores:
+    lmstudio:
+      tipo: openai
+      base_url: http://127.0.0.1:1234/v1
+      clave_env: null
+      gestionar_memoria: true        # cargar/descargar con `lms` (no cabe a la vez que ComfyUI)
+      contexto: 16384
+      modelos:
+        analista_vision: qwen/qwen3.8-27b
+        modelador_codigo: qwen/qwen3-coder-next
+        revisor: qwen/qwen3.8-27b
+    openai:
+      tipo: openai
+      base_url: https://api.openai.com/v1
+      clave_env: OPENAI_API_KEY
+      modelos:                       # pon aqui los modelos de tu cuenta
+        analista_vision: gpt-5
+        modelador_codigo: gpt-5
+        revisor: gpt-5
+    # Ejemplos de otros servidores compatibles (usar con --llm <nombre>):
+    ollama:
+      tipo: openai
+      base_url: http://127.0.0.1:11434/v1
+      clave_env: null
+      modelos: {analista_vision: qwen3-vl, modelador_codigo: qwen3-coder, revisor: qwen3-vl}
+    openrouter:
+      tipo: openai
+      base_url: https://openrouter.ai/api/v1
+      clave_env: OPENROUTER_API_KEY
+      modelos: {analista_vision: qwen/qwen3-vl-235b-a22b-instruct, modelador_codigo: qwen/qwen3-coder, revisor: qwen/qwen3-vl-235b-a22b-instruct}
+    gemini:
+      tipo: openai
+      base_url: https://generativelanguage.googleapis.com/v1beta/openai
+      clave_env: GEMINI_API_KEY
+      modelos: {analista_vision: gemini-2.5-pro, modelador_codigo: gemini-2.5-pro, revisor: gemini-2.5-pro}
+    claude:
+      tipo: anthropic
+      clave_env: ANTHROPIC_API_KEY
+      esfuerzo: medium
+      modelos:
+        analista_vision: claude-opus-5-5
+        modelador_codigo: claude-opus-5-5
+        revisor: claude-opus-5-5
+
+revision: nunca                      # nunca | pausas (para en maqueta, objetos y escena)
+
+agente:
+  max_rondas_revision: 2             # rondas de correccion tras el render final
+  max_reintentos_objeto: 1
+  semilla: 42
+
+vision:
+  sam3: sam3.1_multiplex_fp16.safetensors
+  moge: moge_2_vitl_normal_fp16.safetensors
+  umbral_deteccion: 0.5
+  altura_techo_m: 2.44
+
+objetos:
+  resolucion_forma: 1024             # TRELLIS: 1024 ~5 min/objeto; 1536 mas detalle, ~15 min
+  triangulos: {pequeno: 8000, mediano: 16000, grande: 25000}
+  textura: 2048
+  max_objetos: 25
+
+materiales:
+  polyhaven: true                    # texturas CC0, se cachean en library/materiales
+  resolucion: 1k
+  limite_total_mb: 200
+
+render:
+  motor: CYCLES                      # CYCLES | BLENDER_EEVEE
+  muestras: 96
+  resolucion: 1024
+  muestras_control: 24
+
+blender:
+  exe: C:/Program Files/Blender Foundation/Blender 5.2/blender.exe
+  timeout_s: 1800
