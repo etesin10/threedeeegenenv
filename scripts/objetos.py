@@ -31,6 +31,7 @@ CON_CONTEXTO = ("florero", "planta")                    # silueta calada: la mas
 VERSION = 3                                             # subirla invalida la biblioteca
 
 SIMETRIA = {t: "left-right symmetrical with one single flat backrest, " for t in ("silla", "sillon", "taburete")}
+SIMETRIA["florero"] = "the vase is intact, smooth and perfectly symmetrical, nothing attached to it, "
 PROMPT_REF = ("Product photo of one single {desc}, the complete object fully visible, {extra}reconstruct any hidden or cropped parts, "
               "same design, shape, colors and materials as the input image, {sim}front three-quarter view from slightly above, centered, "
               "plain pure white background, soft even studio lighting, no shadows, nothing else in the image.")
@@ -101,8 +102,11 @@ def recorte(img: Image.Image, o: dict, destino: Path, lado=1024, margen=.12, vec
     a = np.asarray(img.convert("RGB")).copy()
     if o["tipo"] not in CON_CONTEXTO:
         a[~m] = 255
-    for v in vecinos:                                  # los de al lado no son parte del objeto
-        a[ndimage.binary_dilation(geo.cargar_mascara(v), iterations=3) & ~m] = 255
+    if o["tipo"] in CON_CONTEXTO and len(vecinos):      # los de al lado no son parte del objeto: se tapan con lo que los rodea
+        fuera = np.any([ndimage.binary_dilation(geo.cargar_mascara(v), iterations=4) for v in vecinos], axis=0)
+        fuera &= ~ndimage.binary_erosion(m, iterations=2)
+        _, (iy, ix) = ndimage.distance_transform_edt(fuera, return_indices=True)
+        a = a[iy, ix]
     lienzo = Image.new("RGB", (t, t), "white")
     sub = Image.fromarray(a).crop((x0, y0, x1, y1))
     lienzo.paste(sub, (t // 2 - (cx - x0), t // 2 - (cy - y0)))

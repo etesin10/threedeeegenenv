@@ -18,6 +18,7 @@ def _eje(k: str) -> int:
     return 0 if k == "fondo" else 1
 
 
+CATALOGO_SUB = {"figura": ["rooster", "owl", "bird", "cat", "dog", "rabbit", "elephant", "horse", "angel", "buddha", "human bust"]}
 CLARO, DUDOSO = .82, .74      # sin LLM: a partir de CLARO el tipo se acepta; entre ambos, solo si no pisa a otro objeto
 
 

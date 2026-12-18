@@ -161,6 +161,8 @@ def medir(c: Ctx) -> dict:
     pedir = [(o["consulta"], max(o["max"], 2) + (2 if o["max"] > 1 else 0) if o["ruta"] != "superficie" else o["max"]) for o in an["objetos"]]
     dets = vision.segmentar(c.comfy, c.cfg, c.referencia, pedir, masc, umbral=.35)
     dets = disposicion.filtrar(dets, an["objetos"], an["fuente"] == "vocabulario", c.cfg["vision"]["umbral_deteccion"])
+    if an["fuente"] == "vocabulario":
+        _concretar(c, dets, an["objetos"])
     P = np.load(vision.mapa_puntos(c.comfy, c.cfg, c.referencia, c.tmp / "puntos.npz"))["puntos"]
     c.comfy.free_memory()
     dets = disposicion.depurar(dets, an["objetos"], an["fuente"] == "vocabulario")
@@ -192,6 +194,24 @@ def medir(c: Ctx) -> dict:
     c.log(f"  {len(e['objetos'])} instancias, {len({o['asset'] for o in e['objetos']})} modelos distintos, {len(e['ventanas'])} ventana(s)")
     return {"instancias": len(e["objetos"]), "paredes": e["paredes"], "altura_camara_m": round(e["marco"]["t"][2], 2),
             "objetos": {o["instancia"]: [round(x * 100) for x in o["medidas"]] for o in e["objetos"]}}
+
+
+def _concretar(c: Ctx, dets: list[dict], objs: list[dict]) -> None:
+    """Sin LLM, una "figurilla" puede ser cualquier cosa: se pregunta a SAM 3 por nombres concretos y gana el que mejor casa."""
+    for o in objs:
+        subs = disposicion.CATALOGO_SUB.get(o["tipo"])
+        mias = [d for d in dets if d["etiqueta"] == o["consulta"]]
+        if not subs or not mias:
+            continue
+        m = geo.cargar_mascara(max(mias, key=lambda d: d["puntuacion"])["mascara"])
+        mejor = (.5, None)
+        for d in vision.segmentar(c.comfy, c.cfg, c.referencia, [(s, 3) for s in subs], c.tmp / "mascaras" / "sub", umbral=.4):
+            x = geo.cargar_mascara(d["mascara"])
+            if (m & x).sum() > .6 * (m | x).sum() and d["puntuacion"] > mejor[0]:
+                mejor = (d["puntuacion"], d["etiqueta"])
+        if mejor[1]:
+            o["descripcion"] = f"small {mejor[1]} {o['consulta']}"
+            c.log(f"  {o['id']}: parece {mejor[1]} ({mejor[0]:.2f})")
 
 
 def maqueta(c: Ctx) -> dict:
@@ -246,7 +266,7 @@ def objetos(c: Ctx, solo: set[str] | None = None) -> dict:
     for a, insts, o in pend:
         med = [float(np.median([i["medidas"][k] for i in insts])) for k in range(3)]
         t = {"asset": a, "inst": o, "desc": o.get("descripcion_corregida") or o["descripcion"], "tipo": o["tipo"], "medidas": med,
-             "vecinos": [x["mascara"] for x in e["objetos"] if x is not o and (x["apoyo"] == "sobre" or x["plantilla"] == "mesa")]}
+             "vecinos": [x["mascara"] for x in e["objetos"] if x is not o and x["apoyo"] == "sobre"]}
         usr = next((p for p in (c.entrada / "objetos").glob("*") if p.suffix.lower() in IMG_EXT and slug(p.stem) in (a, slug(o["tipo"]))), None)
         if usr:
             t["ref_usuario"] = str(usr)

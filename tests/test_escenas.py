@@ -444,7 +444,8 @@ def test_recorte_con_contexto_borra_a_los_vecinos(tmp_path):
         m[20:80, a:b] = 255
         Image.fromarray(m).save(tmp_path / f"{n}.png")
     img = Image.new("RGB", (100, 100), (10, 120, 10))
+    img.paste((250, 0, 0), (60, 20, 80, 80))
     o = {"tipo": "florero", "mascara": str(tmp_path / "yo.png"), "bbox": [20, 20, 80, 80]}
     f = objetos.recorte(img, o, tmp_path / "r.png", margen=0, vecinos=[str(tmp_path / "vecino.png")])
     r = np.asarray(Image.open(f))
-    assert r[512, 200, 1] < 130 and r[512, 900].min() > 250
+    assert r[512, 200, 1] < 130 and np.allclose(r[512, 900], (10, 120, 10), atol=3)
