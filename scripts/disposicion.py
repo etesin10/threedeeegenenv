@@ -370,7 +370,7 @@ def _encajar(e, tol=0.16):
     def es_fila(o, k, alto):
         return (o.get("pared") == k and o["ruta"] == "plantilla" and o["plantilla"] not in ("enchufe", "campana", "puerta")
                 and (o["apoyo"] == "pared") == alto)
-    bajos = [o for o in e["objetos"] if o["tipo"] == "armario_bajo"]
+    bajos = [o for o in e["objetos"] if o.get("tipo") == "armario_bajo"]
     if bajos:                                          # una sola altura de encimera, a ras de la cocina si la hay
         z = .905 if any(o["plantilla"] == "cocina" for o in e["objetos"]) else float(np.median([o["medidas"][2] for o in bajos]))
         for o in bajos:
