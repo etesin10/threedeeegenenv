@@ -236,14 +236,14 @@ def area(nombre, pos, rot, tam, vatios, color):
 w = bpy.data.worlds.new("mundo")
 w.use_nodes = True
 w.node_tree.nodes["Background"].inputs[0].default_value = (.75, .85, 1, 1)
-w.node_tree.nodes["Background"].inputs[1].default_value = .4
+w.node_tree.nodes["Background"].inputs[1].default_value = .4 * luz.get("interior", 1.0)
 S.world = w
 k = luz.get("interior", 1.0)
 cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
 area("relleno_techo", (cx, cy, TECHO - .03), (0, 0, 0), ((x1 - x0) * .6, (y1 - y0) * .6), 38 * k * max(1, (x1 - x0) * (y1 - y0) / 16), col)
 t = Vector(E["camara"][i][3] for i in range(3))
 fw = -Vector(E["camara"][i][2] for i in range(3))
-r = area("relleno_camara", t - fw * .15 + Vector((0, 0, .55)), fw.to_track_quat("-Z", "Y").to_euler(), (1.2, .8), 9 * k, col)
+r = area("relleno_camara", t - fw * .15 + Vector((0, 0, .55)), fw.to_track_quat("-Z", "Y").to_euler(), (1.2, .8), 9 * luz.get("camara", 1.0), col)
 for i, v in enumerate(E["ventanas"]):
     M = local_pared(v["pared"])
     c = M @ Vector(((v["a"] + v["b"]) / 2, G + .30, (v["z0"] + v["z1"]) / 2))
@@ -268,6 +268,29 @@ if CAJAS:
     util.motor(S, "CYCLES", R["muestras_control"], res)
     S.render.filepath = str(DST / "maqueta.png")
     bpy.ops.render.render(write_still=True)
+elif MODO == "luces":
+    # una imagen lineal por grupo de luz, para resolver cuanto aporta cada uno
+    import numpy as np
+    util.motor(S, R["motor"], R["muestras_control"], (round(res[0] * .3), round(res[1] * .3)))
+    S.render.image_settings.file_format = "OPEN_EXR"
+    S.view_settings.exposure = 0
+    for m in bpy.data.materials:                        # el exterior emite: no es ninguno de los grupos
+        b = m.node_tree and next((n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
+        if b:
+            b.inputs["Emission Strength"].default_value = 0
+    mundo = w.node_tree.nodes["Background"].inputs[1]
+    fuerza, capas = mundo.default_value, {}
+    for g, prefijos in (("interior", ("relleno_techo",)), ("camara", ("relleno_camara",)), ("ventana", ("ventana",)), ("sol", ("sol",))):
+        for o in C_LUZ.objects:
+            o.hide_render = not o.name.startswith(prefijos)
+        mundo.default_value = fuerza if g == "interior" else 0
+        S.render.filepath = str(DST / f"luz_{g}.exr")
+        bpy.ops.render.render(write_still=True)
+        im = bpy.data.images.load(S.render.filepath)
+        px = np.empty(len(im.pixels), np.float32)
+        im.pixels.foreach_get(px)
+        capas[g] = px.reshape(im.size[1], im.size[0], -1)[::-1, :, :3]
+    np.savez_compressed(DST / "luces.npz", **capas)
 elif MODO == "render":
     r2 = (round(res[0] * .6), round(res[1] * .6))
     util.motor(S, R["motor"], R["muestras_control"], r2)

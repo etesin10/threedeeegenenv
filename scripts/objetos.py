@@ -25,6 +25,7 @@ import materiales as mt
 from comun import D_LIB, D_LOG, ROOT, BlenderError, blender, guardar_json, leer_json, slug
 
 S_CONSTRUIR = ROOT / "scripts" / "blender" / "construir_objeto.py"
+REDONDOS = ("azucarero", "tarro", "taza", "jarra", "maceta", "cuenco", "vaso", "botella")
 CON_CONTEXTO = ("florero", "planta")                    # silueta calada: la mascara deja pegotes del fondo
 VERSION = 3                                             # subirla invalida la biblioteca
 
@@ -360,6 +361,10 @@ def ajustar_instancias(insts: list[dict], glb: str, escena: dict, prof: np.ndarr
         r = geo.ajustar_pose(pts, m, prof, escena["marco"], escena["f"], o["pos"], 1.0, giros, radio=radio,
                              escalas=(.95, 1.0, 1.05) if not chico else (.92, 1.0, 1.08))
         g = r["giro"]
+        cam = escena["marco"]["t"]
+        frente = float(np.arctan2(cam[0] - r["x"], -(cam[1] - r["y"])))   # giro con el que su cara (-Y) mira a la camara
+        if chico and o["tipo"] in REDONDOS:            # la silueta no distingue el giro: que se vea el dibujo, como en la foto
+            g = frente
         if o.get("mira_a") and mesas:                  # una silla mira a la mesa si la foto no lo contradice
             t = min(mesas, key=lambda t: np.hypot(t["pos"][0] - o["pos"][0], t["pos"][1] - o["pos"][1]))
             o["hacia_mesa"] = round(float(np.degrees(np.arctan2(t["pos"][1] - r["y"], t["pos"][0] - r["x"]))), 1)

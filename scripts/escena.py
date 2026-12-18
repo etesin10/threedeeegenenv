@@ -40,7 +40,7 @@ from comun import (D_IN, D_LIB, D_OUT, IMG_EXT, ROOT, BlenderError, Registro, bl
 
 S_MONTAR = ROOT / "scripts" / "blender" / "montar_escena.py"
 ETAPAS = ["preparar", "analizar", "medir", "maqueta", "objetos", "materiales", "ensamblar", "revisar", "exportar"]
-PASADAS_COLOR = 6
+PASADAS_COLOR = 7
 PAUSAS = ("maqueta", "objetos", "revisar")
 
 PROMPT_REVISOR = """Imagen 1: la foto de referencia. Imagen 2: el render de la escena 3D reconstruida con la misma camara.
@@ -469,9 +469,17 @@ def ensamblar(c: Ctx) -> dict:
         r = comparar.medir(c.referencia, c.tmp / "control.png", c.tmp / "ids.png", leer_json(c.tmp / "ids.json"), e)
         medidas.append(r["error_color"])
         c.log(f"  igualar luz y color, pasada {n + 1}: error {r['error_color']:.3f}")
-        if n == PASADAS_COLOR - 1 or (n > 1 and medidas[-2] - medidas[-1] < .002):
+        if n == PASADAS_COLOR - 1 or (n > 2 and medidas[-2] - medidas[-1] < .002):
             break
-        if not comparar.corregir(c, e, r, primera=n == 0):
+        if n == 0:
+            try:
+                blender(c.cfg, S_MONTAR, c.tmp / "escena.json", "luces", c.tmp, log_nombre=f"luces_{c.nombre}")
+                f = comparar.igualar_luces(c, e, r, leer_json(c.tmp / "ids.json"))
+                c.log("  reparto de luz: " + ", ".join(f"{k} x{v:.2f}" for k, v in f.items()))
+                continue
+            except Exception as ex:
+                c.log(f"    reparto de luz: {type(ex).__name__}: {str(ex)[:150]}; sigo con el de serie")
+        if not comparar.corregir(c, e, r, primera=n <= 1):
             break
     e["metricas"] = {"error_color": medidas, "solape": r["solape"]}
     c.guardar(e)

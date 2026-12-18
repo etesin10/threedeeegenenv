@@ -375,3 +375,16 @@ def test_madera_de_la_foto_no_reutiliza_una_textura_vieja(tmp_path):
         assert m["escala_m"] == .4
         rutas.append(m["tex"]["base"])
     assert rutas[0] != rutas[1]
+
+
+def test_resolver_luces_recupera_el_reparto():
+    import comparar
+    import materiales as mt
+    import numpy as np
+    h = w = 96
+    x = np.linspace(0, 1, w)[None, :, None] * np.ones((h, 1, 3))
+    capas = {"interior": .3 + 0 * x, "ventana": .02 + .5 * x ** 2}
+    foto = mt.a_srgb(.6 * (1.0 * capas["interior"] + .3 * capas["ventana"]))     # material gris .6, ventana al 30 %
+    f = comparar.resolver_luces(capas, foto, [("pared", np.ones((h, w), bool))])
+    assert .2 < f["ventana"] / f["interior"] < .5
+    assert comparar.resolver_luces(capas, foto, [])["ventana"] == 1.0

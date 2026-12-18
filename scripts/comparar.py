@@ -30,6 +30,10 @@ def leer_ids(ruta: Path, tam) -> np.ndarray:
     return d[..., 0] + 16 * d[..., 1] + 256 * d[..., 2]
 
 
+def _sat(a: np.ndarray) -> np.ndarray:
+    return (a.max(-1) - a.min(-1)) / np.maximum(a.max(-1), .02)
+
+
 def medir(ref: Path, render: Path, ids_png: Path, ids: dict, e: dict) -> dict:
     """Por objeto y superficie: color medio en la foto y en el render (zona comun) y solape de siluetas."""
     R = Image.open(render).convert("RGB")
@@ -49,12 +53,76 @@ def medir(ref: Path, render: Path, ids_png: Path, ids: dict, e: dict) -> dict:
             solape[n] = round(float((m & mf).sum() / u), 3) if u else 0.0
             z = m & mf
         z = geo.erosionar(z, 1) if z.any() else z
+        if n in por and por[n].get("ruta_real") == "trellis":   # el tinte no toca cromados ni blancos: que no cuenten
+            s = z & (_sat(F) > .25) & (_sat(R) > .25)
+            z = s if s.sum() > .25 * z.sum() else z
         if z.sum() >= 25:
             col[n] = {"foto": mt.a_lineal(F[z]).mean(0), "render": mt.a_lineal(R[z]).mean(0), "px": int(z.sum())}
     err = [(np.abs(mt.a_srgb(c["foto"]) - mt.a_srgb(c["render"])).mean(), c["px"] ** .5) for c in col.values()]
     return {"colores": col, "solape": solape, "solape_medio": round(float(np.mean(list(solape.values()) or [0])), 3),
             "error_color": round(float(np.average([a for a, _ in err], weights=[b for _, b in err])), 4) if err else 1.0,
             "foto": F, "render": R}
+
+
+def resolver_luces(capas: dict[str, np.ndarray], foto: np.ndarray, zonas: list[tuple[str, np.ndarray]]) -> dict[str, float]:
+    """Intensidad relativa de cada grupo de luz para que el REPARTO de luz sea el de la foto.
+
+    El color propio de cada material es una incognita libre: solo cuenta como cambia la luz dentro del mismo material.
+    capas: imagen lineal por grupo. zonas: (material, mascara). Todo a la misma resolucion.
+    """
+    from scipy.optimize import least_squares
+    Y = np.array([.2126, .7152, .0722])
+    ks = list(capas)
+    L = [capas[k] @ Y for k in ks]
+    P = mt.a_lineal(foto) @ Y
+    H, W = P.shape
+    filas, mats, pesos, obj = [], [], [], []
+    yy, xx = np.mgrid[:H, :W]
+    celda = (yy * 8 // H) * 8 + xx * 8 // W
+    for n, m in zonas:
+        for c in np.unique(celda[m]):
+            z = m & (celda == c)
+            if z.sum() >= 25:
+                filas.append([float(np.median(l[z])) for l in L])
+                obj.append(float(np.log(max(np.median(P[z]), 2e-3))))
+                mats.append(n)
+                pesos.append(z.sum() ** .25)
+    if len(obj) < 8:
+        return {k: 1.0 for k in ks}
+    A, b, w = np.array(filas), np.array(obj), np.array(pesos)
+    _, im = np.unique(mats, return_inverse=True)
+    sw = np.bincount(im, w)
+
+    def residuo(x):
+        d = np.log(A @ np.exp(x) + 1e-4) - b
+        d = d - (np.bincount(im, w * d) / sw)[im]       # fuera la media de cada material: eso es su color
+        return np.concatenate([w * d, .12 * w.sum() ** .5 * x])
+    x = least_squares(residuo, np.zeros(len(ks)), bounds=(np.log(.15), np.log(6)), loss="soft_l1").x
+    a = np.exp(x)
+    nivel = np.median(np.log(A.sum(1) + 1e-4) - np.log(A @ a + 1e-4))   # mismo nivel general: la exposicion va aparte
+    return {k: float(v) for k, v in zip(ks, a * np.exp(nivel))}
+
+
+def igualar_luces(c, e: dict, r: dict, ids: dict) -> dict[str, float]:
+    z = np.load(c.tmp / "luces.npz")
+    capas = {k: z[k] for k in z.files}
+    h, w = next(iter(capas.values())).shape[:2]
+    foto = np.asarray(Image.fromarray((r["foto"] * 255).astype(np.uint8)).resize((w, h), Image.BOX)).astype(float) / 255
+    I = leer_ids(c.tmp / "ids.png", (w, h))
+    tipo = {o["instancia"]: "armario" if o["tipo"].startswith("armario") else o["asset"] for o in e["objetos"]}
+    por = {o["instancia"]: o for o in e["objetos"]}
+    zonas = []
+    for i, n in ids.items():
+        m = I == int(i)
+        if n.startswith("M_arq_exterior") or n == "M_arq_vidrio" or not m.any():
+            continue
+        if n in por:
+            m &= np.asarray(Image.open(por[n]["mascara"]).convert("L").resize((w, h))) > 127
+        zonas.append((tipo.get(n, n), m))
+    f = resolver_luces(capas, foto, zonas)
+    for k, v in f.items():
+        e["luz"][k] = float(np.clip(e["luz"].get(k, 1.0) * v, .05, 12))
+    return f
 
 
 def corregir(c, e: dict, r: dict, primera: bool) -> bool:
@@ -82,7 +150,7 @@ def corregir(c, e: dict, r: dict, primera: bool) -> bool:
             k = n[6:]
             m = e["materiales_arq"].get(k)
             if k.startswith("exterior") and m:          # lo que brilla fuera: se ajusta la emision, sin compensar la exposicion
-                m["emision"] = float(np.clip(m.get("emision", 1) * np.exp(np.clip(q.mean() - .2 * g, -1, .5)), .05, 6))
+                m["emision"] = float(np.clip(m.get("emision", 1) * np.exp(np.clip(1.5 * (q.mean() + .2 * g), -1, .5)), .05, 6))
             elif k != "vidrio":
                 f = _factor(q)
                 if np.abs(f - 1).max() >= .03:
@@ -128,7 +196,7 @@ def tenir_glbs(c, e: dict, factores: dict[str, np.ndarray]):
     for a, f in factores.items():
         o = next(o for o in e["objetos"] if o["asset"] == a)
         ac = np.array(o.get("tinte", [1, 1, 1])) * f
-        lim = (.55, 1.8) if o["ruta_real"] == "trellis" else (.3, 3)
+        lim = (.4, 3) if o["ruta_real"] == "trellis" else (.3, 3)
         nuevo = np.clip(ac, *lim)
         f = nuevo / np.array(o.get("tinte", [1, 1, 1]))
         for k in e["objetos"]:
