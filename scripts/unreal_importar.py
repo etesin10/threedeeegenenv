@@ -49,6 +49,9 @@ with unreal.ScopedSlowTask(len(L["objetos"]), "Escenas3D") as barra:
         if not mallas[o["asset"]]:
             continue
         ac = actores.spawn_actor_from_object(mallas[o["asset"]], unreal.Vector(*o["posicion"]), rot(o["rotacion"]))
+        if not ac:
+            unreal.log_error("Escenas3D: no hay un nivel abierto donde colocar objetos. Abre o crea un nivel y repite.")
+            break
         ac.set_actor_scale3d(unreal.Vector(o["escala"], o["escala"], o["escala"]))
         ac.set_actor_label(o["nombre"])
         ac.set_folder_path(CARPETA)

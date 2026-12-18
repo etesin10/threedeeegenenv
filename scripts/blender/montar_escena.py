@@ -325,4 +325,8 @@ else:
     bpy.ops.file.pack_all()
     bpy.ops.wm.save_as_mainfile(filepath=str(DST / "escena.blend"), compress=True)
     util.exportar([o for o in S.objects if o.type == "MESH"], DST / "escena.glb", DST / "escena.fbx")
+    # la habitacion como un solo asset con origen en (0,0,0), para colocarla en Unreal junto a los objetos
+    hab = util.unir(list(C_ARQ.objects), "SM_arquitectura")
+    (DST / "objetos" / "arquitectura").mkdir(parents=True, exist_ok=True)
+    util.exportar([hab], DST / "objetos/arquitectura/SM_arquitectura.glb", DST / "objetos/arquitectura/SM_arquitectura.fbx")
 print("MONTADO", MODO)

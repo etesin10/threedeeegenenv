@@ -542,9 +542,12 @@ def layout_unreal(e: dict, raiz: Path) -> dict:
     cam = np.array(e["camara"])
     frente = -cam[:3, 2]
     lado = max(e["W"], e["H"])
+    arq = raiz / "objetos" / "arquitectura" / "SM_arquitectura.glb"
+    hab = [{"nombre": "arquitectura", "asset": "SM_arquitectura", "tipo": "arquitectura", "fbx": rel(arq.with_suffix(".fbx")), "glb": rel(arq),
+            "posicion": [0.0, 0.0, 0.0], "rotacion": {"pitch": 0.0, "yaw": 0.0, "roll": 0.0}, "escala": 1.0}] if arq.exists() else []
     return {"unidades": "cm", "ejes": "Unreal: X=x, Y=-y, Z=z (mano izquierda); yaw en grados", "nombre": e["nombre"],
             "habitacion": {k: round(v * 100 * (-1 if k[0] == "y" else 1), 1) for k, v in e["limites"].items()} | {"techo": e["techo"] * 100},
-            "objetos": [{"nombre": o["instancia"], "asset": f"SM_{o['asset']}", "tipo": o["tipo"], "fbx": rel(o.get("fbx")), "glb": rel(o.get("glb")),
+            "objetos": hab + [{"nombre": o["instancia"], "asset": f"SM_{o['asset']}", "tipo": o["tipo"], "fbx": rel(o.get("fbx")), "glb": rel(o.get("glb")),
                          "posicion": [round(o["pos"][0] * 100, 2), round(-o["pos"][1] * 100, 2), round(o["pos"][2] * 100, 2)],
                          "rotacion": {"pitch": 0.0, "yaw": round(float(-np.degrees(o["giro"])), 2), "roll": 0.0}, "escala": round(o.get("escala", 1.0), 4),
                          "medidas_cm": [round(x * 100, 1) for x in o["medidas"]]} for o in e["objetos"]],
