@@ -422,7 +422,8 @@ def tela(w, d, h, p):
                 l[uv].uv = (a / n, b / m)
     o = _obj(bm, "foto")
     o["uv_lista"] = 1
-    barra = tubo([(-w / 2 - .01, 0, h - .03), (0, 0, h - .03), (w / 2 + .01, 0, h - .03)], .006, "barra", seg=10, sub=2)
+    yb = amp * .9 + .007                                 # detras de los pliegues, sin atravesarlos
+    barra = tubo([(-w / 2 - .01, yb, h - .03), (0, yb, h - .03), (w / 2 + .01, yb, h - .03)], .006, "barra", seg=10, sub=2)
     return [o, barra]
 
 
