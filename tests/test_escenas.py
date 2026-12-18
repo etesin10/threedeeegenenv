@@ -366,7 +366,7 @@ def test_igualar_contraste_solo_aumenta():
 def test_madera_de_la_foto_no_reutiliza_una_textura_vieja(tmp_path):
     import materiales
     from PIL import Image
-    b = materiales.Biblioteca({"polyhaven": False})
+    b = materiales.Biblioteca({"materiales": {"polyhaven": False}})
     rutas = []
     for c in ("red", "green"):
         Image.new("RGB", (8, 8), c).save(tmp_path / "madera.png")
