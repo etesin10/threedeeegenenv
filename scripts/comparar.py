@@ -158,10 +158,12 @@ def corregir(c, e: dict, r: dict, primera: bool) -> bool:
         elif n in por and v["px"] >= 60:
             o = por[n]                                  # los muebles de un mismo juego comparten correccion
             clave = "armario" if o["tipo"].startswith("armario") else o["tipo"] if o["ruta_real"] != "trellis" else o["asset"]
-            grupos.setdefault(clave, []).append((o["asset"], q, v["px"]))
+            grupos.setdefault(clave, []).append((o["asset"], v))
     cambios = {}
     for xs in grupos.values():
-        f = _factor(np.average([q for _, q, _ in xs], axis=0, weights=[p for *_, p in xs]))
+        w = [v["px"] for _, v in xs]                    # primero se promedia la luz y luego se divide: en lo oscuro el cociente es ruido
+        foto, rend = (np.average([v[k] for _, v in xs], axis=0, weights=w) for k in ("foto", "render"))
+        f = _factor(np.log(np.maximum(foto, 2e-3) / np.maximum(rend, 2e-3)) - g)
         if np.abs(f - 1).max() >= .03:
             cambios.update({a: f for a, *_ in xs})
     if cambios:
