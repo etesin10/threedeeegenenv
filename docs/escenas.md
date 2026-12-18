@@ -1,0 +1,81 @@
+# Escenas3D: uso y arquitectura
+
+## Uso
+
+| Quiero… | Comando |
+|---|---|
+| Procesar todo lo pendiente | `Escena.cmd` |
+| Una escena | `Escena.cmd --escena cocina_retro` |
+| Sin ningún LLM | `Escena.cmd --escena X --llm ninguno` |
+| Con otro proveedor | `Escena.cmd --escena X --llm openai` (o `claude`, `ollama`, `openrouter`, `gemini`) |
+| Parar a revisar | `--revision pausas` (para en maqueta, objetos y revisión; sigue con `--continuar`) |
+| Rehacer desde una etapa | `--desde objetos` |
+
+### Entrada: `01_entrada\<nombre>\`
+- `referencia.png`: la vista principal. Las demás imágenes se tratan como vistas extra y solo ayudan al LLM a listar objetos.
+- Sin imágenes, un `.txt` con la descripción: FLUX.2 genera la foto y el flujo sigue igual.
+- Opcional: `notas.txt` (indicaciones), `objetos.json` (lista de objetos a mano, manda sobre todo lo demás) y
+  `objetos\<tipo>.png` (referencia propia de un objeto).
+
+### Salida: `salida\<nombre>\`
+`escena.blend`, `escena.glb`, `escena.fbx`, `render_final.png`, `render_vs_referencia.png`, `render_vista2.png`, `maqueta_vs_referencia.png`,
+`layout.json` (cm, ejes de Unreal), `importar_en_unreal.py`, `informe.json` (decisiones y tiempos) y
+`objetos\<objeto>\` con `SM_<objeto>.fbx/.glb` y `texturas\`. `trabajo\` guarda los intermedios.
+
+## Cómo funciona
+
+| Etapa | Qué hace | ¿LLM? |
+|---|---|---|
+| preparar | Reúne la entrada; con solo texto genera la foto | opcional |
+| analizar | Lista los tipos de objeto. Orden: `objetos.json`, LLM de visión, vocabulario de `scripts/catalogo.yaml` | opcional |
+| medir | SAM 3 recorta cada objeto y MoGe-2 da distancias en metros. De ahí salen focal, suelo, paredes, cámara y la caja de cada objeto | no |
+| maqueta | Cajas grises con la cámara igualada a la foto | no |
+| objetos | Plantilla de Blender, textura sacada de la foto o TRELLIS.2. Los repetidos se instancian | opcional |
+| materiales | Madera y suelo con el dibujo de la foto (FLUX.2); el resto, Poly Haven o color medido | no |
+| ensamblar | Monta la escena y ajusta luz y color comparando con la foto | no |
+| revisar | El LLM compara render y foto y puede girar, regenerar o quitar objetos (2 rondas como máximo) | opcional |
+| exportar | Render final, `.blend`, `.glb`, `.fbx`, `layout.json` | no |
+
+La geometría **nunca** depende del LLM: se mide. Por eso el modo `ninguno` da una escena del mismo tipo.
+El dibujo del grafo está en [grafo.md](grafo.md).
+
+### Ruta de cada objeto
+- **plantilla**: muebles rectos y electrodomésticos (armario, mesa, cocina, nevera, campana…), a medida y en segundos.
+- **plano / tela**: manteles, cuadros y cortinas, con la textura leída de la foto y la perspectiva corregida.
+- **trellis**: lo orgánico o con forma propia. FLUX.2 limpia el recorte y TRELLIS.2 genera la malla.
+- **codigo**: el LLM escribe un script de Blender. El script pasa una lista blanca antes de ejecutarse; si falla, se usa TRELLIS.2.
+- Si falla todo, queda una caja con el color del objeto, para no bloquear la escena.
+
+Los modelos generados se guardan en `library\objetos` y se reutilizan si la referencia y los ajustes no cambian.
+
+### Memoria
+El LLM y ComfyUI no caben a la vez, así que el flujo los alterna. Al terminar vuelve a cargar en LM Studio lo que había.
+No lances dos escenas a la vez.
+
+## Proveedores
+En `config.yaml`, `llm.proveedores`. Hay tres papeles: `analista_vision`, `revisor` y `modelador_codigo`.
+Cualquier servidor compatible con OpenAI se añade con `base_url`, `clave_env` y los modelos.
+Las claves van solo en variables de entorno (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`…).
+
+Probado de verdad: `lmstudio` y `ninguno`. Los demás están escritos y con tests de cómo se construye la petición, **sin llamarlos**.
+
+<!-- TIEMPOS -->
+
+## Unreal
+1. Activa el plugin *Python Editor Script Plugin* y abre un nivel.
+2. *Tools > Execute Python Script* y elige `salida\<nombre>\importar_en_unreal.py`.
+
+Importa cada malla una vez en `/Game/Escenas/<nombre>`, coloca las instancias y crea la cámara. Repetirlo sustituye los actores anteriores.
+No crea luces: ilumina el nivel a tu gusto.
+
+## Limitaciones
+- Una sola foto: lo que no se ve se inventa o queda vacío (detrás de la cámara, el otro lado de los muebles).
+- Pensado para interiores con suelo y al menos una pared visibles. Los exteriores no se han probado.
+- Los tamaños salen de una estimación: cuenta con un margen de algunos centímetros.
+- El vidrio de los objetos generados por TRELLIS.2 sale opaco.
+- Las plantillas imitan el tipo de mueble, no cada detalle del original.
+- Varias vistas no se fusionan en 3D.
+
+## Opciones sin hacer
+- **Comfy Tatami** para materiales PBR: no se instaló. Espacio hay de sobra, pero exige una descarga grande que necesita tu permiso, y no se ha comprobado si funciona en ROCm.
+- Fusionar varias vistas y exteriores.
