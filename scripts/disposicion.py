@@ -18,6 +18,9 @@ def _eje(k: str) -> int:
     return 0 if k == "fondo" else 1
 
 
+CLARO, DUDOSO = .82, .74      # sin LLM: a partir de CLARO el tipo se acepta; entre ambos, solo si no pisa a otro objeto
+
+
 def filtrar(dets: list[dict], objetos: list[dict], vocabulario: bool, umbral: float) -> list[dict]:
     """Un tipo existe si su mejor deteccion es clara; a partir de ahi se aceptan instancias mas dudosas.
     Sin LLM se prueba un vocabulario entero, asi que se exige mas para dar por bueno un tipo."""
@@ -31,15 +34,36 @@ def filtrar(dets: list[dict], objetos: list[dict], vocabulario: bool, umbral: fl
         if not o:
             continue
         especial = o["ruta"] == "superficie" or o["plantilla"] == "armario"
-        existe = .82 if vocabulario and not especial and o["ruta"] != "ventana" else umbral
+        existe = DUDOSO if vocabulario and not especial and o["ruta"] != "ventana" else umbral
         minimo = umbral if especial or o["max"] == 1 else (.45 if vocabulario else .35)
         if mejor[d["etiqueta"]] >= existe and d["puntuacion"] >= min(minimo, mejor[d["etiqueta"]]):
             res.append(d)
     return res
 
 
-def depurar(dets: list[dict], objetos: list[dict]) -> list[dict]:
-    """Quita duplicados: mascaras contenidas en otra del mismo tipo y la misma region vista como dos tipos."""
+def depurar(dets: list[dict], objetos: list[dict], vocabulario: bool = False) -> list[dict]:
+    """Quita duplicados: mascaras contenidas en otra del mismo tipo y la misma region vista como dos tipos.
+
+    Con el vocabulario, varios nombres compiten por lo mismo (silla y sillon): un tipo se queda solo si conserva
+    alguna instancia clara despues de repartir; si no, se descarta y lo suyo vuelve a estar libre para los demas."""
+    if not vocabulario:
+        return _repartir(dets, objetos)
+    while True:
+        res = _repartir(dets, objetos, estricto=True)
+        mejor: dict[str, float] = {}
+        for d in res:
+            mejor[d["etiqueta"]] = max(mejor.get(d["etiqueta"], 0), d["puntuacion"])
+        flojos = {d["etiqueta"] for d in res if not _especial(d["obj"]) and mejor[d["etiqueta"]] < DUDOSO}
+        if not flojos:
+            return res
+        dets = [d for d in dets if d["etiqueta"] not in flojos]
+
+
+def _especial(o: dict) -> bool:
+    return o["ruta"] in ("superficie", "ventana") or o["plantilla"] == "armario"
+
+
+def _repartir(dets: list[dict], objetos: list[dict], estricto: bool = False) -> list[dict]:
     por_consulta: dict[str, dict] = {}
     for o in objetos:
         por_consulta.setdefault(o["consulta"], o)
@@ -47,6 +71,9 @@ def depurar(dets: list[dict], objetos: list[dict]) -> list[dict]:
     aparte = lambda o: o["ruta"] == "superficie" or o["plantilla"] == "armario"
     res, masc = [d for d in dets if aparte(d["obj"])], {}
     libres: list[dict] = []
+    mejor: dict[str, float] = {}
+    for d in dets:
+        mejor[d["etiqueta"]] = max(mejor.get(d["etiqueta"], 0), d["puntuacion"])
     for d in sorted((d for d in dets if not aparte(d["obj"])), key=lambda d: -d["puntuacion"]):
         m = masc.setdefault(d["mascara"], geo.cargar_mascara(d["mascara"]))
         repetido = False
@@ -56,6 +83,9 @@ def depurar(dets: list[dict], objetos: list[dict]) -> list[dict]:
             if inter > 0.6 * menor if e["obj"] is d["obj"] else inter > 0.65 * union:
                 repetido = True
                 break
+        if estricto and not repetido and not _especial(d["obj"]) and mejor[d["etiqueta"]] < CLARO and libres:
+            otros = np.any([masc[e["mascara"]] for e in libres if e["obj"] is not d["obj"]] or [np.zeros_like(m)], axis=0)
+            repetido = (m & otros).sum() > .35 * m.sum()
         if not repetido and sum(e["obj"] is d["obj"] for e in libres) < d["obj"]["max"]:
             libres.append(d)
     return res + libres
@@ -340,6 +370,11 @@ def _encajar(e, tol=0.16):
     def es_fila(o, k, alto):
         return (o.get("pared") == k and o["ruta"] == "plantilla" and o["plantilla"] not in ("enchufe", "campana", "puerta")
                 and (o["apoyo"] == "pared") == alto)
+    bajos = [o for o in e["objetos"] if o["tipo"] == "armario_bajo"]
+    if bajos:                                          # una sola altura de encimera, a ras de la cocina si la hay
+        z = .905 if any(o["plantilla"] == "cocina" for o in e["objetos"]) else float(np.median([o["medidas"][2] for o in bajos]))
+        for o in bajos:
+            o["medidas"][2] = z
     for alto in (True, False):
         for k in e["paredes"]:
             j = _eje(k)

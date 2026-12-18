@@ -414,3 +414,22 @@ def test_color_comun_de_un_juego_de_muebles(tmp_path):
     c = np.array(materiales.color_comun(img, objs)) * 255
     assert np.allclose(c, (120, 60, 20), atol=2)
     assert materiales.color_comun(img, []) is None
+
+
+def test_vocabulario_resuelve_nombres_que_compiten(tmp_path):
+    import disposicion as D
+    import numpy as np
+    from PIL import Image
+    def mascara(n, x0, x1):
+        m = np.zeros((100, 100), np.uint8)
+        m[20:80, x0:x1] = 255
+        Image.fromarray(m).save(tmp_path / f"{n}.png")
+        return str(tmp_path / f"{n}.png")
+    def obj(q, mx=4):
+        return {"id": q, "consulta": q, "ruta": "trellis", "plantilla": None, "max": mx}
+    objs = [obj("chair"), obj("armchair"), obj("stove", 1), obj("bed", 1)]
+    A, B, C = mascara("a", 0, 30), mascara("b", 35, 60), mascara("c", 65, 95)
+    d = lambda q, p, m: {"etiqueta": q, "puntuacion": p, "mascara": m, "bbox": [0, 0, 1, 1]}
+    dets = [d("chair", .95, A), d("armchair", .83, A), d("armchair", .53, B), d("chair", .46, B), d("stove", .79, C), d("bed", .76, A)]
+    r = D.depurar(D.filtrar(dets, objs, True, .5), objs, True)
+    assert sorted((x["etiqueta"], x["puntuacion"]) for x in r) == [("chair", .46), ("chair", .95), ("stove", .79)]

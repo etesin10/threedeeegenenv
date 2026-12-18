@@ -163,7 +163,7 @@ def medir(c: Ctx) -> dict:
     dets = disposicion.filtrar(dets, an["objetos"], an["fuente"] == "vocabulario", c.cfg["vision"]["umbral_deteccion"])
     P = np.load(vision.mapa_puntos(c.comfy, c.cfg, c.referencia, c.tmp / "puntos.npz"))["puntos"]
     c.comfy.free_memory()
-    dets = disposicion.depurar(dets, an["objetos"])
+    dets = disposicion.depurar(dets, an["objetos"], an["fuente"] == "vocabulario")
     e = disposicion.construir(P, vision.focal_px(P), dets, c.cfg, c.log)
     tope = c.cfg["objetos"]["max_objetos"]
     e["camara"], e["nombre"], e["render"] = geo.matriz_camara_blender(e["marco"]), c.nombre, c.cfg["render"]
