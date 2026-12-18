@@ -146,12 +146,12 @@ def puntos_malla(ruta, n=6000, seed=0) -> np.ndarray:
     return np.stack([p[:, 0], -p[:, 2], p[:, 1]], 1)      # glTF (Y arriba) -> Z arriba
 
 
-def ajustar_pose(pts: np.ndarray, mascara: np.ndarray, prof: np.ndarray, oclusor: np.ndarray, marco: dict, f: float,
+def ajustar_pose(pts: np.ndarray, mascara: np.ndarray, prof: np.ndarray, marco: dict, f: float,
                  pos0, escala: float, giros, radio=0.25, z_fija=True, escalas=(0.94, 1.0, 1.06), res=160) -> dict:
     """Busca (x, y, giro, escala) de un objeto apoyado para que su silueta y profundidad casen con la foto.
 
-    pts: nube de la malla con la base en z=0 centrada. oclusor: pixeles donde otra cosa esta DELANTE
-    (no penalizan). Devuelve la mejor pose y su puntuacion (0..1).
+    pts: nube de la malla con la base en z=0 centrada. Donde la foto tiene algo DELANTE del objeto no se penaliza.
+    Devuelve la mejor pose y su puntuacion (0..1).
     """
     H, W = mascara.shape
     k = res / max(H, W)
@@ -160,7 +160,7 @@ def ajustar_pose(pts: np.ndarray, mascara: np.ndarray, prof: np.ndarray, oclusor
         iy = np.minimum(((np.arange(h) + .5) / k).astype(int), H - 1)
         ix = np.minimum(((np.arange(w) + .5) / k).astype(int), W - 1)
         return a[iy][:, ix]
-    M, D, O = red(mascara), red(prof), red(oclusor) & ~red(mascara)
+    M, D = red(mascara), red(prof)
     area = max(M.sum(), 1)
 
     def evaluar(x, y, g, s):
@@ -177,7 +177,7 @@ def ajustar_pose(pts: np.ndarray, mascara: np.ndarray, prof: np.ndarray, oclusor
         # cerrar huecos del muestreo
         S = ndimage.binary_closing(np.isfinite(Z), iterations=1)
         inter = (S & M).sum()
-        union = ((S & ~O) | M).sum()
+        union = ((S & ~((D < Z - .05) & ~M)) | M).sum()      # tapado por algo mas cercano: no cuenta
         iou = inter / max(union, 1)
         com = M & np.isfinite(Z) & np.isfinite(D)
         err = np.abs(Z[com] - D[com]) if com.any() else np.array([1.0])

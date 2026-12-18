@@ -18,6 +18,26 @@ def _eje(k: str) -> int:
     return 0 if k == "fondo" else 1
 
 
+def filtrar(dets: list[dict], objetos: list[dict], vocabulario: bool, umbral: float) -> list[dict]:
+    """Un tipo existe si su mejor deteccion es clara; a partir de ahi se aceptan instancias mas dudosas.
+    Sin LLM se prueba un vocabulario entero, asi que se exige mas para dar por bueno un tipo."""
+    ruta = {o["consulta"]: o for o in objetos}
+    mejor: dict[str, float] = {}
+    for d in dets:
+        mejor[d["etiqueta"]] = max(mejor.get(d["etiqueta"], 0), d["puntuacion"])
+    res = []
+    for d in dets:
+        o = ruta.get(d["etiqueta"])
+        if not o:
+            continue
+        especial = o["ruta"] == "superficie" or o["plantilla"] == "armario"
+        existe = .82 if vocabulario and not especial and o["ruta"] != "ventana" else umbral
+        minimo = umbral if especial or o["max"] == 1 else (.45 if vocabulario else .35)
+        if mejor[d["etiqueta"]] >= existe and d["puntuacion"] >= min(minimo, mejor[d["etiqueta"]]):
+            res.append(d)
+    return res
+
+
 def depurar(dets: list[dict], objetos: list[dict]) -> list[dict]:
     """Quita duplicados: mascaras contenidas en otra del mismo tipo y la misma region vista como dos tipos."""
     por_consulta: dict[str, dict] = {}
@@ -224,7 +244,7 @@ def _armarios(dets, c) -> list[dict]:
         ancho = g["b"] - g["a"]
         puertas = _separar([p for p in g["partes"] if p["b"] - p["a"] < 0.75 * ancho])
         n = max(len(puertas), 1 if ancho < 0.55 else int(round(ancho / 0.42)))
-        comoda = g["d"]["obj"]["tipo"] == "comoda"
+        comoda = all(x["d"]["obj"]["tipo"] == "comoda" for x in [g] + g["partes"])
         tipo = "comoda" if comoda else "armario_alto" if g["alto"] else "armario_bajo"
         tip = 0.32 if g["alto"] else 0.60
         z0, z1 = (g["z0"], g["z1"]) if g["alto"] else (0.0, g["z1"] if comoda else max(0.84, min(g["z1"], 0.95)))

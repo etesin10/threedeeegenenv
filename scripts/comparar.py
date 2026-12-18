@@ -1,0 +1,129 @@
+"""Comparacion render <-> foto con la misma camara, e igualado automatico de luz y colores (sin LLM)."""
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+import geometria as geo
+import materiales as mt
+
+
+def lado_a_lado(ref: Path, render: Path, dst: Path, superponer=False) -> Path:
+    a, b = Image.open(ref).convert("RGB"), Image.open(render).convert("RGB")
+    b = b.resize(a.size, Image.LANCZOS)
+    vs = [a, b] + ([Image.blend(a, b, .5)] if superponer else [])
+    h = Image.new("RGB", (sum(v.width for v in vs) + 8 * (len(vs) - 1), a.height), "white")
+    x = 0
+    for v in vs:
+        h.paste(v, (x, 0))
+        x += v.width + 8
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    h.save(dst)
+    return dst
+
+
+def leer_ids(ruta: Path, tam) -> np.ndarray:
+    a = np.asarray(Image.open(ruta).convert("RGB").resize(tam, Image.NEAREST)).astype(float)
+    d = np.rint(a / 255 * 15).astype(int)
+    return d[..., 0] + 16 * d[..., 1] + 256 * d[..., 2]
+
+
+def medir(ref: Path, render: Path, ids_png: Path, ids: dict, e: dict) -> dict:
+    """Por objeto y superficie: color medio en la foto y en el render (zona comun) y solape de siluetas."""
+    R = Image.open(render).convert("RGB")
+    F = np.asarray(Image.open(ref).convert("RGB").resize(R.size, Image.LANCZOS)).astype(float) / 255
+    R = np.asarray(R).astype(float) / 255
+    I = leer_ids(ids_png, (R.shape[1], R.shape[0]))
+    grupos: dict[str, np.ndarray] = {}
+    for i, n in ids.items():
+        grupos[n] = grupos.get(n, np.zeros(I.shape, bool)) | (I == int(i))
+    por = {o["instancia"]: o for o in e["objetos"]}
+    col, solape = {}, {}
+    for n, m in grupos.items():
+        z = m
+        if n in por:
+            mf = np.asarray(Image.open(por[n]["mascara"]).convert("L").resize((R.shape[1], R.shape[0]))) > 127
+            u = (m | mf).sum()
+            solape[n] = round(float((m & mf).sum() / u), 3) if u else 0.0
+            z = m & mf
+        z = geo.erosionar(z, 1) if z.any() else z
+        if z.sum() >= 25:
+            col[n] = {"foto": mt.a_lineal(F[z]).mean(0), "render": mt.a_lineal(R[z]).mean(0), "px": int(z.sum())}
+    err = [(np.abs(mt.a_srgb(c["foto"]) - mt.a_srgb(c["render"])).mean(), c["px"] ** .5) for c in col.values()]
+    return {"colores": col, "solape": solape, "solape_medio": round(float(np.mean(list(solape.values()) or [0])), 3),
+            "error_color": round(float(np.average([a for a, _ in err], weights=[b for _, b in err])), 4) if err else 1.0,
+            "foto": F, "render": R}
+
+
+def corregir(c, e: dict, r: dict, primera: bool) -> bool:
+    """Un paso de correccion: exposicion y tono global primero; luego el color de cada material por separado."""
+    luz, col = e["luz"], r["colores"]
+    if not col:
+        return False
+    w = np.array([v["px"] ** .5 for v in col.values()])
+    q = np.array([np.log(np.maximum(v["foto"], 2e-3) / np.maximum(v["render"], 2e-3)) for v in col.values()])
+    orden = np.argsort(q.mean(1))
+    cw = np.cumsum(w[orden])
+    g = float(q.mean(1)[orden][np.searchsorted(cw, cw[-1] / 2)])   # mediana ponderada
+    luz["exposicion"] = float(np.clip(luz.get("exposicion", 0) + .8 * g / np.log(2), -4, 5))
+    if primera:
+        tono = np.average(q - q.mean(1, keepdims=True), axis=0, weights=w)
+        for k, base in (("color_interior", [1, .93, .82]), ("color_ventana", [1, .90, .74])):
+            x = np.array(luz.get(k, base)) * np.exp(.5 * tono)
+            luz[k] = np.clip(x / x.max(), .25, 1).tolist()
+        return True
+    # color por material: lo que queda tras la exposicion global
+    cambios, hechos = [], set()
+    for n, v in col.items():
+        f = np.exp(.65 * (np.log(np.maximum(v["foto"], 2e-3) / np.maximum(v["render"], 2e-3)) - g))
+        f = np.clip(f, .5, 1.8)
+        if np.abs(f - 1).max() < .04:
+            continue
+        if n.startswith("M_arq_"):
+            k = n[6:]
+            if k in ("vidrio",) or k.startswith("exterior"):
+                continue
+            _escalar(c, e["materiales_arq"].get(k), f, c.salida / "objetos" / "arquitectura" / "texturas")
+            continue
+        o = next((o for o in e["objetos"] if o["instancia"] == n), None)
+        if not o or o["asset"] in hechos or v["px"] < 60:
+            continue
+        hechos.add(o["asset"])
+        cambios.append((o["asset"], f))
+    if cambios:
+        tenir_glbs(c, e, dict(cambios))
+    return True
+
+
+def _escalar(c, m: dict | None, f, d: Path):
+    if not m:
+        return
+    m["color"] = mt.a_srgb(mt.a_lineal(m["color"][:3]) * f).tolist()
+    base = (m.get("tex") or {}).get("base")
+    if base:
+        p = Path(base)
+        raiz = p.stem.split("__")[0]
+        n = d / f"{raiz}__{mt._h(m['color'])}.jpg"
+        d.mkdir(parents=True, exist_ok=True)
+        t = mt.a_lineal(np.asarray(Image.open(p).convert("RGB")).astype(float) / 255) * f
+        Image.fromarray((mt.a_srgb(t) * 255).astype(np.uint8)).save(n, quality=94)
+        m["tex"]["base"] = str(n)
+
+
+def tenir_glbs(c, e: dict, factores: dict[str, np.ndarray]):
+    """Reexporta los assets con el color corregido. Cada ronda parte del GLB actual de la escena."""
+    from comun import ROOT, blender, guardar_json
+    lote = []
+    for a, f in factores.items():
+        o = next(o for o in e["objetos"] if o["asset"] == a)
+        ac = np.array(o.get("tinte", [1, 1, 1])) * f
+        lim = (.55, 1.8) if o["ruta_real"] == "trellis" else (.3, 3)
+        nuevo = np.clip(ac, *lim)
+        f = nuevo / np.array(o.get("tinte", [1, 1, 1]))
+        for k in e["objetos"]:
+            if k["asset"] == a:
+                k["tinte"] = nuevo.tolist()
+        lote.append({"glb": o["glb"], "fbx": o["fbx"], "nombre": a, "factor": f.tolist()})
+    blender(c.cfg, ROOT / "scripts" / "blender" / "tenir.py", guardar_json(c.tmp / "tinte.json", lote), log_nombre=f"tinte_{c.nombre}")

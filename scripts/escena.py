@@ -1,0 +1,611 @@
+"""Escenas3D: foto(s) o texto de un escenario -> escena 3D con objetos separados, lista para Unreal.
+
+Uso:
+  python escena.py                               # todas las carpetas pendientes de 01_entrada
+  python escena.py --escena cocina_retro         # una escena
+  python escena.py --escena X --llm ninguno      # cerebro: lmstudio | openai | claude | ninguno | otro de config.yaml
+  python escena.py --escena X --revision pausas  # se detiene en maqueta, objetos y escena; seguir con --continuar
+  python escena.py --escena X --continuar        # retoma donde se quedo (o tras un corte)
+  python escena.py --escena X --desde objetos    # rehace desde una etapa
+  python escena.py --grafo                       # guarda docs/grafo.md
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import shutil
+import sys
+import time
+import traceback
+from pathlib import Path
+from typing import TypedDict
+
+import numpy as np
+from langgraph.graph import END, START, StateGraph
+from PIL import Image
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import analisis  # noqa: E402
+import comparar  # noqa: E402
+import disposicion  # noqa: E402
+import geometria as geo  # noqa: E402
+import materiales as mt  # noqa: E402
+import objetos as ob  # noqa: E402
+import vision  # noqa: E402
+from cerebro import Cerebro  # noqa: E402
+from comun import (D_IN, D_LIB, D_OUT, IMG_EXT, ROOT, BlenderError, Registro, blender, cargar_config, config_p3d,  # noqa: E402
+                   guardar_json, leer_json, modulos_p3d, slug)
+
+S_MONTAR = ROOT / "scripts" / "blender" / "montar_escena.py"
+ETAPAS = ["preparar", "analizar", "medir", "maqueta", "objetos", "materiales", "ensamblar", "revisar", "exportar"]
+PAUSAS = ("maqueta", "objetos", "revisar")
+
+PROMPT_REVISOR = """Imagen 1: la foto de referencia. Imagen 2: el render de la escena 3D reconstruida con la misma camara.
+Objetos de la escena (instancia: tipo): {lista}
+Compara y senala SOLO defectos claros y corregibles. Acciones posibles:
+ - "girar": el objeto mira hacia otro lado. Indica "grados" (antihorario visto desde arriba).
+ - "regenerar": el modelo no se parece en nada al objeto real. Indica "descripcion" en ingles para generarlo mejor.
+ - "quitar": en la foto no existe ese objeto.
+Los colores y la luz ya se corrigen aparte. Si el resultado es razonable, deja la lista vacia.
+Responde: {{"puntuacion": 0-10, "resumen": "una frase", "problemas": ["..."],
+"correcciones": [{{"instancia": "...", "accion": "girar|regenerar|quitar", "grados": 0, "descripcion": ""}}]}}"""
+
+
+class Estado(TypedDict, total=False):
+    nombre: str
+    siguiente: str
+    ronda: int
+    estado_final: str
+    pausado: str
+
+
+class Ctx:
+    """Todo lo que comparten los nodos. El estado pesado vive en disco (salida/<nombre>/trabajo)."""
+
+    def __init__(self, cfg: dict, nombre: str):
+        self.cfg, self.nombre = cfg, nombre
+        self.log = Registro(nombre)
+        self.entrada, self.salida = D_IN / nombre, D_OUT / nombre
+        self.tmp = self.salida / "trabajo"
+        self.tmp.mkdir(parents=True, exist_ok=True)
+        modulos_p3d(cfg)
+        self.cfg_p3d = config_p3d(cfg)
+        from comfy_client import Comfy
+        self.comfy = Comfy(self.cfg_p3d, self.log)
+        self.cerebro = Cerebro(cfg, self.log, antes_de_usar=self._soltar_comfy, lms_exe=self.cfg_p3d.get("memoria", {}).get("lms_exe"))
+        self.bib = mt.Biblioteca(cfg, self.log)
+        self.informe = leer_json(self.salida / "informe.json", {}) or {}
+        self.informe.setdefault("historial", [])
+        self.informe.setdefault("tiempos_s", {})
+
+    def _soltar_comfy(self):
+        if self.comfy.alive():
+            self.comfy.free_memory()
+
+    def usar_comfy(self):
+        self.cerebro.lm.liberar()                      # memoria unificada: o LLM o ComfyUI
+        self.comfy.ensure_running()
+
+    def anotar(self, etapa: str, **datos):
+        self.informe["historial"].append({"hora": f"{dt.datetime.now():%Y-%m-%d %H:%M:%S}", "etapa": etapa, **datos})
+        guardar_json(self.salida / "informe.json", self.informe)
+
+    # archivos de estado
+    @property
+    def escena(self) -> dict:
+        return leer_json(self.tmp / "escena.json")
+
+    def guardar(self, e: dict):
+        guardar_json(self.tmp / "escena.json", e)
+
+    @property
+    def referencia(self) -> Path:
+        return self.tmp / "referencia.png"
+
+    def img(self) -> np.ndarray:
+        return np.asarray(Image.open(self.referencia).convert("RGB"))
+
+
+# ============================================================ etapas
+def preparar(c: Ctx) -> dict:
+    """Reune la entrada. Con solo texto, FLUX.2 genera la imagen de referencia."""
+    imgs = sorted(p for p in c.entrada.glob("*") if p.suffix.lower() in IMG_EXT)
+    imgs.sort(key=lambda p: not p.stem.lower().startswith("referencia"))
+    origen = "imagen"
+    if not imgs:
+        textos = [p for p in sorted(c.entrada.glob("*.txt")) if p.name != "notas.txt"] or list(c.entrada.glob("notas.txt"))
+        if not textos:
+            raise SystemExit(f"{c.entrada} no tiene imagenes ni texto")
+        import workflows
+        desc = textos[0].read_text(encoding="utf-8", errors="ignore").strip()
+        r = c.cerebro.preguntar("analista_vision", "Convierte esta descripcion de un escenario en un prompt en ingles para un generador de imagenes: "
+                                "foto realista del espacio completo a la altura de los ojos, gran angular moderado, suelo y dos paredes visibles, objetos bien "
+                                f"separados, luz natural. Maximo 90 palabras.\nDescripcion: {desc}\nResponde: {{\"prompt\": \"...\"}}")
+        prompt = (r or {}).get("prompt") or f"Photorealistic wide interior photo at eye level, floor and two walls visible, objects clearly separated: {desc}"
+        c.usar_comfy()
+        out = c.comfy.run(workflows.flux_reference(c.cfg_p3d, prompt, c.cfg["agente"]["semilla"], f"escenas3d/{c.nombre}_esc"), 600)
+        g = c.comfy.collect(out, (".png",))
+        if not g:
+            raise RuntimeError("FLUX no genero la imagen del escenario")
+        gen = c.tmp / "referencia_generada.png"
+        shutil.copy2(g[-1], gen)
+        imgs, origen = [gen], "texto"
+    im = Image.open(imgs[0]).convert("RGB")
+    im.thumbnail((1536, 1536))
+    im.save(c.referencia)
+    guardar_json(c.tmp / "entrada.json", {"origen": origen, "imagenes": [str(p) for p in imgs]})
+    c.log(f"  entrada: {len(imgs)} imagen(es), origen {origen}, {im.size[0]}x{im.size[1]}")
+    return {"origen": origen, "imagenes": len(imgs)}
+
+
+def analizar(c: Ctx) -> dict:
+    ent = leer_json(c.tmp / "entrada.json")
+    vistas = [c.referencia] + [Path(p) for p in ent["imagenes"][1:]]
+    r = analisis.analizar(c.cerebro, vistas, c.entrada, c.log)
+    guardar_json(c.tmp / "analisis.json", r)
+    c.log(f"  {len(r['objetos'])} tipos de objeto a buscar (fuente: {r['fuente']})")
+    return {"fuente": r["fuente"], "tipos": [o["id"] for o in r["objetos"]] if r["fuente"] != "vocabulario" else len(r["objetos"])}
+
+
+def medir(c: Ctx) -> dict:
+    """SAM 3 + MoGe-2 -> habitacion, camara y cajas a escala real."""
+    an = leer_json(c.tmp / "analisis.json")
+    c.usar_comfy()
+    masc = c.tmp / "mascaras"
+    if masc.exists():
+        shutil.rmtree(masc)
+    pedir = [(o["consulta"], max(o["max"], 2) + (2 if o["max"] > 1 else 0) if o["ruta"] != "superficie" else o["max"]) for o in an["objetos"]]
+    dets = vision.segmentar(c.comfy, c.cfg, c.referencia, pedir, masc, umbral=.35)
+    dets = disposicion.filtrar(dets, an["objetos"], an["fuente"] == "vocabulario", c.cfg["vision"]["umbral_deteccion"])
+    P = np.load(vision.mapa_puntos(c.comfy, c.cfg, c.referencia, c.tmp / "puntos.npz"))["puntos"]
+    c.comfy.free_memory()
+    dets = disposicion.depurar(dets, an["objetos"])
+    e = disposicion.construir(P, vision.focal_px(P), dets, c.cfg, c.log)
+    tope = c.cfg["objetos"]["max_objetos"]
+    e["camara"], e["nombre"], e["render"] = geo.matriz_camara_blender(e["marco"]), c.nombre, c.cfg["render"]
+    nt = sorted({o["asset"] for o in e["objetos"] if o["ruta"] in ("trellis", "codigo")},
+                key=lambda a: -max(o["area"] for o in e["objetos"] if o["asset"] == a))
+    fuera = set(nt[tope:])
+    e["objetos"] = [o for o in e["objetos"] if o["asset"] not in fuera]
+    img = c.img()
+    col = {}
+    for t in ("suelo", "pared", "encimera", "techo"):
+        ds = [d for d in dets if d["obj"]["tipo"] == t]
+        if ds:
+            m = np.zeros(img.shape[:2], bool)
+            for d in ds:
+                m |= geo.cargar_mascara(d["mascara"])
+            if t == "pared":                           # la mascara de pared suele incluir lo que tiene delante
+                for d in dets:
+                    if d["obj"]["tipo"] != "pared":
+                        m &= ~geo.cargar_mascara(d["mascara"])
+            if m.sum() > 200:
+                Image.fromarray((m * 255).astype(np.uint8)).save(c.tmp / f"sup_{t}.png")
+                col[t] = mt.color_mascara(img, m)
+    e["colores"] = col
+    e["descripciones"] = {o["tipo"]: o["descripcion"] for o in an["objetos"] if o["tipo"]}
+    c.guardar(e)
+    c.log(f"  {len(e['objetos'])} instancias, {len({o['asset'] for o in e['objetos']})} modelos distintos, {len(e['ventanas'])} ventana(s)")
+    return {"instancias": len(e["objetos"]), "paredes": e["paredes"], "altura_camara_m": round(e["marco"]["t"][2], 2),
+            "objetos": {o["instancia"]: [round(x * 100) for x in o["medidas"]] for o in e["objetos"]}}
+
+
+def maqueta(c: Ctx) -> dict:
+    """Caja gris por objeto con la camara igualada: control barato antes de generar nada."""
+    blender(c.cfg, S_MONTAR, c.tmp / "escena.json", "cajas", c.tmp, log_nombre=f"maqueta_{c.nombre}")
+    comparar.lado_a_lado(c.referencia, c.tmp / "maqueta.png", c.salida / "maqueta_vs_referencia.png", superponer=True)
+    return {"archivo": "maqueta_vs_referencia.png"}
+
+
+def objetos(c: Ctx, solo: set[str] | None = None) -> dict:
+    """Un modelo por tipo (o por instancia si son unicos); los repetidos se instancian."""
+    e, img = c.escena, c.img()
+    H, W = img.shape[:2]
+    grupos: dict[str, list[dict]] = {}
+    for o in e["objetos"]:
+        grupos.setdefault(o["asset"], []).append(o)
+    dirobj = c.salida / "objetos"
+    res, fallidos = {}, []
+    # 1) plantillas, planos y telas: segundos
+    lote, pend = [], []
+    for a, insts in grupos.items():
+        if solo and a not in solo:
+            continue
+        o = ob.mejor_instancia(insts, W, H)
+        if o["ruta"] in ("plantilla", "plano", "tela"):
+            lote.append(ob.especificacion(c, o, img, e, dirobj / a, c.bib, e["colores"]))
+            lote[-1]["insts"] = a
+        else:
+            pend.append((a, insts, o))
+    if lote:
+        _construir_lote(c, lote)
+        for s in lote:
+            a, d = s["insts"], Path(s["salida"])
+            if (d / f"SM_{a}.glb").exists():
+                res[a] = {"glb": str(d / f"SM_{a}.glb"), "fbx": str(d / f"SM_{a}.fbx"), "stats": leer_json(d / "stats.json", {}), "ruta_real": s["plantilla"]}
+            else:                                      # plan B automatico: generarlo
+                c.log(f"    {a}: la plantilla fallo; plan B TRELLIS")
+                pend.append((a, grupos[a], ob.mejor_instancia(grupos[a], W, H)))
+        c.log(f"  {len(res)} modelos por plantilla")
+    # 2) codigo del LLM (antes de ceder la memoria a ComfyUI)
+    tareas = []
+    for a, insts, o in pend:
+        med = [float(np.median([i["medidas"][k] for i in insts])) for k in range(3)]
+        t = {"asset": a, "inst": o, "desc": o.get("descripcion_corregida") or o["descripcion"], "tipo": o["tipo"], "medidas": med}
+        usr = next((p for p in (c.entrada / "objetos").glob("*") if p.suffix.lower() in IMG_EXT and slug(p.stem) in (a, slug(o["tipo"]))), None)
+        if usr:
+            t["ref_usuario"] = str(usr)
+        if o["ruta"] == "codigo" and c.cerebro.disponible and not usr:
+            r = ob.generar_codigo(c, t, dirobj / a, img)
+            if r:
+                res[a] = r
+                continue
+            c.log(f"    {a}: plan B TRELLIS")
+        tareas.append(t)
+    # 3) FLUX.2 + TRELLIS.2
+    if tareas:
+        c.log(f"  referencias limpias de {len(tareas)} objetos")
+        try:
+            ob.generar_referencias(c, tareas, Image.open(c.referencia), c.tmp / "referencias")
+        except Exception as ex:
+            c.log(f"    referencias: {type(ex).__name__}: {str(ex)[:200]}; uso los recortes")
+        for n, t in enumerate(tareas, 1):
+            c.log(f"  [{n}/{len(tareas)}] generando {t['asset']} en 3D")
+            try:
+                if not t.get("ref"):
+                    t["ref"] = str(ob.recorte(Image.open(c.referencia), t["inst"], c.tmp / "referencias" / f"{t['asset']}_recorte.png"))
+                res[t["asset"]] = ob.generar_trellis(c, t, dirobj / t["asset"]) | {"ruta_real": "trellis", "ref": t["ref"]}
+            except Exception as ex:
+                c.log(f"    {t['asset']}: {type(ex).__name__}: {str(ex)[:200]}")
+                fallidos.append(t["asset"])
+        c._soltar_comfy()
+    # 4) ultimo recurso: caja con su color, para no dejar hueco ni bloquear
+    for a in fallidos:
+        o = grupos[a][0]
+        esp = {"nombre": a, "salida": str(dirobj / a), "plantilla": "generica", "medidas": o["medidas"], "params": {},
+               "materiales": {"cuerpo": {"color": mt.color_mascara(img, geo.cargar_mascara(o["mascara"])), "rug": .6}}}
+        _construir_lote(c, [esp])
+        res[a] = {"glb": str(dirobj / a / f"SM_{a}.glb"), "fbx": str(dirobj / a / f"SM_{a}.fbx"), "ruta_real": "caja (fallo)", "stats": leer_json(dirobj / a / "stats.json", {})}
+    prof = np.load(c.tmp / "puntos.npz")["puntos"][..., 2]
+    for a, r in res.items():
+        for o in grupos[a]:
+            o.update(glb=r["glb"], fbx=r["fbx"], ruta_real=r["ruta_real"], triangulos=r["stats"].get("triangulos"))
+        if r["ruta_real"] == "trellis":
+            ob.ajustar_instancias(grupos[a], r["glb"], e, prof, c.log)
+    c.guardar(e)
+    return {"modelos": {a: {"ruta": r["ruta_real"], "triangulos": r["stats"].get("triangulos")} for a, r in res.items()}, "fallidos": fallidos}
+
+
+def _construir_lote(c: Ctx, lote: list[dict]):
+    for s in lote:
+        for f in Path(s["salida"]).glob("SM_*.glb"):
+            f.unlink()                                 # no confundir con un modelo anterior
+    try:
+        blender(c.cfg, ob.S_CONSTRUIR, guardar_json(c.tmp / "lote.json", {"lote": lote}), log_nombre=f"objetos_{c.nombre}")
+    except BlenderError as ex:
+        c.log(f"    aviso: {str(ex)[:300]}")
+
+
+def materiales(c: Ctx) -> dict:
+    """Materiales de la arquitectura: suelo, paredes, zocalo, ventana y lo que se ve por ella."""
+    e, img, col = c.escena, c.img(), {}
+    d = c.salida / "objetos" / "arquitectura" / "texturas"
+    col, desc = e["colores"], e.get("descripciones", {})
+    M = {"techo": {"color": col.get("techo", [.90, .87, .80]), "rug": .9}, "vidrio": {"color": [1, 1, 1], "rug": .02, "transmision": 1.0}}
+    M["pared"] = _de_familia(c, mt.familia_de(desc.get("pared", ""), "yeso"), col.get("pared", [.85, .8, .7]), d)
+    M["suelo"] = _suelo(c, e, img, desc.get("suelo", ""), col.get("suelo", [.6, .52, .42]), d)
+    madera = None
+    for v in e["ventanas"]:                            # color del marco: borde de la mascara de la ventana
+        cs = mt.colores_dominantes(img, geo.cargar_mascara(v["mascara"]), 4)
+        madera = min(cs, key=lambda x: abs(sum(x) / 3 - .38))
+    arm = [o for o in e["objetos"] if o["plantilla"] == "armario"]
+    if madera is None and arm:
+        madera = mt.color_mascara(img, geo.cargar_mascara(arm[0]["mascara"]))
+    es_madera = madera is not None and madera[0] > madera[2] + .12
+    mw = _de_familia(c, "madera", madera, d) if es_madera else {"color": madera or [.85, .83, .78], "rug": .5}
+    M["marco_ventana"], M["zocalo"] = mw, mw
+    M["hoja_ventana"] = {"color": [.80, .76, .68], "rug": .45}
+    for i, v in enumerate(e["ventanas"]):
+        M[f"exterior{i}"] = _exterior(img, v, d / f"T_exterior{i}.jpg")
+    e["materiales_arq"] = M
+    c.guardar(e)
+    return {k: v.get("origen") or v.get("familia") or "color" for k, v in M.items()}
+
+
+def _de_familia(c, fam, color, d):
+    return c.bib.familia(fam if fam in mt.FAMILIAS else "yeso", color, d)
+
+
+def _exterior(img, v, dst: Path) -> dict:
+    """Lo que se ve por el cristal: zona mas luminosa de la ventana, ampliada y desenfocada."""
+    from PIL import ImageFilter
+    from scipy import ndimage
+    m = geo.erosionar(geo.cargar_mascara(v["mascara"]), 6)
+    g = img.astype(float).mean(2)
+    if m.any():
+        m &= g > np.percentile(g[m], 35)
+    a = img.copy()
+    if m.any():
+        _, (iy, ix) = ndimage.distance_transform_edt(~m, return_indices=True)
+        a = img[iy, ix]
+    x0, y0, x1, y1 = v["bbox"]
+    s = Image.fromarray(a).crop((x0, y0, x1, y1)).resize((768, 768), Image.LANCZOS).filter(ImageFilter.GaussianBlur(9))
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    s.save(dst, quality=92)
+    return {"color": [1, 1, 1], "tex": {"base": str(dst)}, "emision": 2.6, "rug": 1}
+
+
+def _suelo(c: Ctx, e, img, desc, color, d: Path) -> dict:
+    """Con patron propio: parche del suelo rectificado -> FLUX lo convierte en textura. Si no, Poly Haven."""
+    fam = mt.familia_de(desc, "vinilo")
+    if fam in ("madera_suelo", "madera", "hormigon", "alfombra"):
+        return c.bib.familia("madera_suelo" if fam == "madera" else fam, color, d)
+    base = c.bib.familia(fam, color, d)
+    try:
+        m = geo.cargar_mascara(c.tmp / "sup_suelo.png")
+        P = np.load(c.tmp / "puntos.npz")["puntos"]
+        Q = geo.a_habitacion(P, {k: np.array(v) for k, v in e["marco"].items()})
+        mejor = _parche_suelo(Q, m)
+        if not mejor:
+            return base
+        x, y, lado = mejor
+        esq = np.array([[x, y + lado, 0], [x + lado, y + lado, 0], [x + lado, y, 0], [x, y, 0]])
+        t = Image.fromarray(geo.rectificar(img, esq, e["marco"], e["f"], (1024, 1024)))
+        crudo = d / "suelo_parche.png"
+        d.mkdir(parents=True, exist_ok=True)
+        t.save(crudo)
+        import workflows
+        c.usar_comfy()
+        pr = (f"Seamless tileable top-down texture scan of this exact floor: {desc or 'vinyl floor'}, same repeating pattern, same tile size and colors, "
+              "perfectly flat orthographic view, sharp, uniform diffuse lighting, no shadows, no objects, no perspective.")
+        out = c.comfy.run(workflows.flux_reference(c.cfg_p3d, pr, c.cfg["agente"]["semilla"], f"escenas3d/{c.nombre}_suelo", c.comfy.upload_image(crudo)), 600)
+        g = c.comfy.collect(out, (".png",))
+        c._soltar_comfy()
+        tex = d / "T_suelo_generado.png"
+        mt.hacer_mosaico(Image.open(g[-1])).save(tex)
+        final = d / "T_suelo_BaseColor.jpg"
+        final.unlink(missing_ok=True)
+        mt.tenir(tex, color, final)
+        return {**base, "color": color, "tex": {"base": str(final)}, "escala_m": lado * (1 - .18), "rug": .42, "origen": "foto + FLUX"}
+    except Exception as ex:
+        c.log(f"    suelo: {type(ex).__name__}: {str(ex)[:150]}; uso {base.get('origen', 'color liso')}")
+        return base
+
+
+def _parche_suelo(Q, m) -> tuple[float, float, float] | None:
+    """Cuadrado mas grande del suelo (en planta) que se ve sin objetos encima."""
+    p = Q[m & np.isfinite(Q).all(2)]
+    if len(p) < 500:
+        return None
+    r = .04
+    lo = p[:, :2].min(0)
+    g = np.floor((p[:, :2] - lo) / r).astype(int)
+    M = np.zeros(g.max(0) + 1, bool)
+    M[g[:, 0], g[:, 1]] = True
+    from scipy import ndimage
+    M = ndimage.binary_closing(np.pad(M, 2))[2:-2, 2:-2]
+    D = np.zeros(M.shape, int)
+    for i in range(M.shape[0]):
+        for j in range(M.shape[1]):
+            if M[i, j]:
+                D[i, j] = 1 + (min(D[i - 1, j], D[i, j - 1], D[i - 1, j - 1]) if i and j else 0)
+    i, j = np.unravel_index(D.argmax(), D.shape)
+    n = D[i, j]
+    if n * r < .3:
+        return None
+    return float(lo[0] + (i - n + 1) * r), float(lo[1] + (j - n + 1) * r), float(n * r)
+
+
+def ensamblar(c: Ctx) -> dict:
+    """Monta la escena e iguala luz y colores con la foto (bucle medido, sin LLM)."""
+    e = c.escena
+    for k, v in (("luz", {}),):
+        e.setdefault(k, v)
+    medidas = []
+    for n in range(4):
+        c.guardar(e)
+        blender(c.cfg, S_MONTAR, c.tmp / "escena.json", "render", c.tmp, log_nombre=f"montar_{c.nombre}")
+        r = comparar.medir(c.referencia, c.tmp / "control.png", c.tmp / "ids.png", leer_json(c.tmp / "ids.json"), e)
+        medidas.append(r["error_color"])
+        c.log(f"  igualar luz y color, pasada {n + 1}: error {r['error_color']:.3f}")
+        if n == 3 or (n and medidas[-2] - medidas[-1] < .002):
+            break
+        if not comparar.corregir(c, e, r, primera=n == 0):
+            break
+    e["metricas"] = {"error_color": medidas, "solape": r["solape"]}
+    c.guardar(e)
+    comparar.lado_a_lado(c.referencia, c.tmp / "control.png", c.tmp / "control_vs_referencia.png")
+    return {"error_color": medidas, "solape_medio": r["solape_medio"]}
+
+
+def revisar(c: Ctx, ronda: int) -> dict:
+    """El LLM compara render y foto. Sin LLM, reglas: solape de silueta por objeto."""
+    e, limite = c.escena, c.cfg["agente"]["max_rondas_revision"]
+    lista = ", ".join(f"{o['instancia']}: {o['tipo']}" for o in e["objetos"])
+    r = c.cerebro.preguntar("revisor", PROMPT_REVISOR.format(lista=lista), [c.referencia, c.tmp / "control.png"])
+    sig, hechas = "exportar", []
+    if r and ronda < limite:
+        por = {o["instancia"]: o for o in e["objetos"]}
+        regenerar = set()
+        solape = (e.get("metricas") or {}).get("solape", {})
+        for x in (r.get("correcciones") or [])[:6]:
+            o = por.get(str(x.get("instancia")))
+            if not o:
+                continue
+            s = solape.get(o["instancia"], 0)
+            if x.get("accion") == "girar" and o["ruta_real"] == "trellis" and (o.get("ajuste") or 0) < .6:
+                try:
+                    o["giro"] += float(np.radians(float(x.get("grados") or 0)))
+                    hechas.append(f"girar {o['instancia']} {x.get('grados')}")
+                except (TypeError, ValueError):
+                    pass
+            elif x.get("accion") == "regenerar" and o["ruta_real"] in ("trellis", "codigo", "caja (fallo)") and not o.get("regenerado"):
+                for k in e["objetos"]:
+                    if k["asset"] == o["asset"]:
+                        k["descripcion_corregida"], k["regenerado"] = str(x.get("descripcion") or o["descripcion"])[:200], True
+                regenerar.add(o["asset"])
+                hechas.append(f"regenerar {o['asset']}")
+            elif x.get("accion") == "quitar" and o["puntuacion"] < .7 and s < .3:   # SAM la vio con claridad => no se quita
+                e["objetos"].remove(o)
+                hechas.append(f"quitar {o['instancia']}")
+        if hechas:
+            c.guardar(e)
+            if regenerar:
+                objetos(c, regenerar)
+            sig = "ensamblar"
+    elif not r:
+        s = (e.get("metricas") or {}).get("solape", {})
+        r = {"puntuacion": round(10 * float(np.mean(list(s.values()) or [0])), 1), "resumen": "revision por reglas (solape de siluetas)",
+             "problemas": [f"{k}: solape {v:.2f}" for k, v in s.items() if v < .35]}
+    c.log(f"  revision {ronda + 1}: {r.get('puntuacion')}/10, {str(r.get('resumen'))[:120]} -> {hechas or 'sin cambios'}")
+    c.informe["puntuacion"] = r.get("puntuacion")
+    c.informe["problemas"] = r.get("problemas")
+    return {"siguiente": sig, "llm": r, "correcciones": hechas}
+
+
+def exportar(c: Ctx) -> dict:
+    """Render final, .blend, .glb/.fbx, layout.json para Unreal e informe."""
+    e = c.escena
+    blender(c.cfg, S_MONTAR, c.tmp / "escena.json", "final", c.salida, log_nombre=f"final_{c.nombre}", timeout=3600)
+    comparar.lado_a_lado(c.referencia, c.salida / "render_final.png", c.salida / "render_vs_referencia.png")
+    shutil.copy2(c.referencia, c.salida / "referencia.png")
+    guardar_json(c.salida / "layout.json", layout_unreal(e, c.salida))
+    shutil.copy2(ROOT / "scripts" / "unreal_importar.py", c.salida / "importar_en_unreal.py")
+    return {"archivos": sorted(p.name for p in c.salida.iterdir() if p.is_file())}
+
+
+def layout_unreal(e: dict, raiz: Path) -> dict:
+    """Transformaciones en cm y grados para Unreal (Z arriba, mano izquierda: se invierte Y y el giro)."""
+    def rel(p):
+        return Path(p).relative_to(raiz).as_posix() if p else None
+    cam = np.array(e["camara"])
+    frente = -cam[:3, 2]
+    lado = max(e["W"], e["H"])
+    return {"unidades": "cm", "ejes": "Unreal: X=x, Y=-y, Z=z (mano izquierda); yaw en grados", "nombre": e["nombre"],
+            "habitacion": {k: round(v * 100 * (-1 if k[0] == "y" else 1), 1) for k, v in e["limites"].items()} | {"techo": e["techo"] * 100},
+            "objetos": [{"nombre": o["instancia"], "asset": f"SM_{o['asset']}", "tipo": o["tipo"], "fbx": rel(o.get("fbx")), "glb": rel(o.get("glb")),
+                         "posicion": [round(o["pos"][0] * 100, 2), round(-o["pos"][1] * 100, 2), round(o["pos"][2] * 100, 2)],
+                         "rotacion": {"pitch": 0.0, "yaw": round(float(-np.degrees(o["giro"])), 2), "roll": 0.0}, "escala": round(o.get("escala", 1.0), 4),
+                         "medidas_cm": [round(x * 100, 1) for x in o["medidas"]]} for o in e["objetos"]],
+            "camara": {"posicion": [round(cam[0, 3] * 100, 2), round(-cam[1, 3] * 100, 2), round(cam[2, 3] * 100, 2)],
+                       "rotacion": {"pitch": round(float(np.degrees(np.arcsin(frente[2]))), 2),
+                                    "yaw": round(float(np.degrees(np.arctan2(-frente[1], frente[0]))), 2), "roll": 0.0},
+                       "fov_horizontal": round(float(2 * np.degrees(np.arctan(e["W"] / 2 / e["f"]))), 2), "aspecto": round(e["W"] / e["H"], 4), "lado_px": lado}}
+
+
+# ============================================================ grafo
+def construir_grafo(c: Ctx, revision: str = "nunca", desde: str | None = None):
+    def nodo(nombre, fn):
+        def paso(s: Estado) -> Estado:
+            c.log(f"== {nombre}")
+            t0 = time.time()
+            ronda = s.get("ronda", 0)
+            r = fn(c, ronda) if nombre == "revisar" else fn(c)
+            seg = round(time.time() - t0, 1)
+            c.informe["tiempos_s"][nombre] = round(c.informe["tiempos_s"].get(nombre, 0) + seg, 1) if ronda else seg
+            c.anotar(nombre, segundos=seg, **(r or {}))
+            guardar_json(c.tmp / "progreso.json", {"hecha": nombre, "siguiente": (r or {}).get("siguiente"), "ronda": ronda})
+            s2: Estado = {"ronda": ronda}
+            if nombre == "revisar":
+                s2["siguiente"], s2["ronda"] = r["siguiente"], ronda + 1
+            if revision == "pausas" and nombre in PAUSAS and s2.get("siguiente") != "ensamblar":
+                s2["pausado"] = nombre
+            return s2
+        return paso
+
+    fns = {"preparar": preparar, "analizar": analizar, "medir": medir, "maqueta": maqueta, "objetos": objetos,
+           "materiales": materiales, "ensamblar": ensamblar, "revisar": revisar, "exportar": exportar}
+    g = StateGraph(Estado)
+    for n, f in fns.items():
+        g.add_node(n, nodo(n, f))
+    g.add_edge(START, desde or "preparar")
+    for a, b in zip(ETAPAS, ETAPAS[1:]):
+        if a in PAUSAS and a != "revisar":
+            g.add_conditional_edges(a, lambda s, b=b: "fin" if s.get("pausado") else b, {"fin": END, b: b})
+        elif a == "revisar":
+            g.add_conditional_edges(a, lambda s: "fin" if s.get("pausado") else s["siguiente"],
+                                    {"fin": END, "ensamblar": "ensamblar", "exportar": "exportar"})
+        else:
+            g.add_edge(a, b)
+    g.add_edge("exportar", END)
+    return g.compile()
+
+
+def procesar(cfg: dict, nombre: str, revision: str, desde: str | None = None, continuar: bool = False) -> dict:
+    c = Ctx(cfg, nombre)
+    if continuar:
+        p = leer_json(c.tmp / "progreso.json")
+        if p:
+            i = ETAPAS.index(p["hecha"])
+            desde = p.get("siguiente") or (ETAPAS[i + 1] if i + 1 < len(ETAPAS) else "exportar")
+    if desde and desde != "preparar" and not (c.tmp / ("escena.json" if ETAPAS.index(desde) > 2 else "entrada.json")).exists():
+        c.log(f"  no hay estado previo para empezar en '{desde}'; empiezo desde el principio")
+        desde = None
+    if not desde:
+        c.informe = {"historial": [], "tiempos_s": {}}
+    c.log(f"Escenas3D | {nombre} | cerebro: {cfg['llm']['proveedor']} | revision: {revision}" + (f" | desde: {desde}" if desde else ""))
+    c.informe.update(nombre=nombre, llm=cfg["llm"]["proveedor"], estado="en_curso")
+    t0 = time.time()
+    try:
+        s = construir_grafo(c, revision, desde).invoke({"ronda": 0}, {"recursion_limit": 60})
+        if s.get("pausado"):
+            c.informe["estado"] = f"pausa_{s['pausado']}"
+            c.log(f"== PAUSA tras '{s['pausado']}'. Revisa {c.salida} y sigue con: scripts\\escena.py --escena {nombre} --revision pausas --continuar")
+        else:
+            c.informe["estado"] = "ok" if not any(h.get("fallidos") for h in c.informe["historial"]) else "con_avisos"
+            c.log(f"== {nombre}: {c.informe['estado'].upper()} en {(time.time() - t0) / 60:.1f} min -> {c.salida}")
+    except (Exception, SystemExit) as ex:
+        c.informe["estado"], c.informe["error"] = "error", f"{type(ex).__name__}: {ex}"
+        c.log(f"ERROR en {nombre}: {ex}\n{traceback.format_exc()}")
+    c.informe["total_s"] = round(time.time() - t0, 1)
+    c.informe["llamadas_llm"] = c.cerebro.llamadas
+    guardar_json(c.salida / "informe.json", c.informe)
+    c.cerebro.lm.restaurar(cfg["llm"].get("modelo_residente"))
+    return c.informe
+
+
+def pendientes() -> list[str]:
+    r = []
+    for d in sorted(p for p in D_IN.glob("*") if p.is_dir()):
+        if any(f.suffix.lower() in IMG_EXT | {".txt"} for f in d.iterdir()):
+            if (leer_json(D_OUT / d.name / "informe.json", {}) or {}).get("estado") not in ("ok", "con_avisos"):
+                r.append(d.name)
+    return r
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--escena", help="carpeta dentro de 01_entrada")
+    ap.add_argument("--llm", help="proveedor de config.yaml (lmstudio, openai, claude...) o 'ninguno'")
+    ap.add_argument("--revision", choices=["nunca", "pausas"])
+    ap.add_argument("--desde", choices=ETAPAS)
+    ap.add_argument("--continuar", action="store_true")
+    ap.add_argument("--grafo", action="store_true")
+    a = ap.parse_args()
+    cfg = cargar_config()
+    if a.llm:
+        cfg["llm"]["proveedor"] = a.llm
+    rev = a.revision or cfg.get("revision", "nunca")
+    if a.grafo:
+        class _C:                                      # el dibujo no necesita servicios
+            pass
+        (ROOT / "docs").mkdir(exist_ok=True)
+        (ROOT / "docs" / "grafo.md").write_text("```mermaid\n" + construir_grafo(_C()).get_graph().draw_mermaid() + "\n```\n", encoding="utf-8")
+        print("Guardado docs/grafo.md")
+        return 0
+    if a.escena and not (D_IN / a.escena).is_dir():
+        print(f"No existe {D_IN / a.escena}")
+        return 2
+    nombres = [a.escena] if a.escena else pendientes()
+    if not nombres:
+        print("No hay escenas pendientes en 01_entrada. Crea una carpeta con una imagen (o un .txt) dentro.")
+        return 0
+    malos = 0
+    for n in nombres:
+        malos += procesar(cfg, n, rev, a.desde, a.continuar)["estado"] == "error"
+    return 1 if malos else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

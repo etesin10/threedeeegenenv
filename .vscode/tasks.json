@@ -1,0 +1,172 @@
+{
+  "version": "2.0.0",
+  "options": {
+    "cwd": "${workspaceFolder}"
+  },
+  "inputs": [
+    {
+      "id": "escena",
+      "type": "promptString",
+      "description": "Carpeta dentro de 01_entrada",
+      "default": "cocina_retro"
+    },
+    {
+      "id": "llm",
+      "type": "pickString",
+      "description": "Cerebro",
+      "options": [
+        "lmstudio",
+        "ninguno",
+        "openai",
+        "claude",
+        "ollama",
+        "openrouter",
+        "gemini"
+      ],
+      "default": "lmstudio"
+    },
+    {
+      "id": "desde",
+      "type": "pickString",
+      "description": "Etapa",
+      "options": [
+        "preparar",
+        "analizar",
+        "medir",
+        "maqueta",
+        "objetos",
+        "materiales",
+        "ensamblar",
+        "revisar",
+        "exportar"
+      ],
+      "default": "ensamblar"
+    }
+  ],
+  "tasks": [
+    {
+      "label": "Escenas3D: procesar lo pendiente",
+      "type": "process",
+      "command": "cmd.exe",
+      "args": [
+        "/d",
+        "/c",
+        "${workspaceFolder}\\scripts\\py.cmd",
+        "-u",
+        "scripts/escena.py"
+      ],
+      "problemMatcher": [],
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      }
+    },
+    {
+      "label": "Escenas3D: una escena, eligiendo cerebro",
+      "type": "process",
+      "command": "cmd.exe",
+      "args": [
+        "/d",
+        "/c",
+        "${workspaceFolder}\\scripts\\py.cmd",
+        "-u",
+        "scripts/escena.py",
+        "--escena",
+        "${input:escena}",
+        "--llm",
+        "${input:llm}"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "Escenas3D: una escena con pausas de revision",
+      "type": "process",
+      "command": "cmd.exe",
+      "args": [
+        "/d",
+        "/c",
+        "${workspaceFolder}\\scripts\\py.cmd",
+        "-u",
+        "scripts/escena.py",
+        "--escena",
+        "${input:escena}",
+        "--revision",
+        "pausas"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "Escenas3D: continuar una escena",
+      "detail": "Tras una pausa o un corte",
+      "type": "process",
+      "command": "cmd.exe",
+      "args": [
+        "/d",
+        "/c",
+        "${workspaceFolder}\\scripts\\py.cmd",
+        "-u",
+        "scripts/escena.py",
+        "--escena",
+        "${input:escena}",
+        "--continuar"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "Escenas3D: rehacer desde una etapa",
+      "type": "process",
+      "command": "cmd.exe",
+      "args": [
+        "/d",
+        "/c",
+        "${workspaceFolder}\\scripts\\py.cmd",
+        "-u",
+        "scripts/escena.py",
+        "--escena",
+        "${input:escena}",
+        "--desde",
+        "${input:desde}"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "Escenas3D: tests",
+      "type": "process",
+      "command": "cmd.exe",
+      "args": [
+        "/d",
+        "/c",
+        "${workspaceFolder}\\scripts\\py.cmd",
+        "-m",
+        "pytest",
+        "-q"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "Escenas3D: instalar entorno (.venv)",
+      "type": "process",
+      "command": "cmd.exe",
+      "args": [
+        "/d",
+        "/c",
+        "${workspaceFolder}\\scripts\\py.cmd",
+        "--solo-instalar"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "Escenas3D: dibujar el grafo",
+      "type": "process",
+      "command": "cmd.exe",
+      "args": [
+        "/d",
+        "/c",
+        "${workspaceFolder}\\scripts\\py.cmd",
+        "scripts/escena.py",
+        "--grafo"
+      ],
+      "problemMatcher": []
+    }
+  ]
+}

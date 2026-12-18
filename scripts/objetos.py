@@ -24,6 +24,7 @@ import materiales as mt
 from comun import D_LIB, D_LOG, ROOT, BlenderError, blender, guardar_json, leer_json, slug
 
 S_CONSTRUIR = ROOT / "scripts" / "blender" / "construir_objeto.py"
+CON_CONTEXTO = ("florero", "planta")                    # silueta calada: la mascara deja pegotes del fondo
 VERSION = 3                                             # subirla invalida la biblioteca
 
 PROMPT_REF = ("Product photo of one single {desc}, the complete object fully visible, {extra}reconstruct any hidden or cropped parts, "
@@ -83,7 +84,8 @@ def recorte(img: Image.Image, o: dict, destino: Path, lado=1024, margen=.12) -> 
     t = int(max(x1 - x0, y1 - y0) * (1 + 2 * margen))
     cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
     a = np.asarray(img.convert("RGB")).copy()
-    a[~m] = 255
+    if o["tipo"] not in CON_CONTEXTO:
+        a[~m] = 255
     lienzo = Image.new("RGB", (t, t), "white")
     sub = Image.fromarray(a).crop((x0, y0, x1, y1))
     lienzo.paste(sub, (t // 2 - (cx - x0), t // 2 - (cy - y0)))

@@ -17,6 +17,7 @@ pipeline3d: C:/Users/ETE/Desktop/Pipeline3D
 llm:
   proveedor: lmstudio
   timeout_s: 900
+  modelo_residente: qwen/qwen3-coder-next   # se deja cargado en LM Studio al terminar
   proveedores:
     lmstudio:
       tipo: openai

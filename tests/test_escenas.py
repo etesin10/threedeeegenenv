@@ -1,0 +1,303 @@
+"""Tests sin red, sin GPU y sin Blender:  .venv\\Scripts\\python.exe -m pytest -q"""
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+from PIL import Image
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+import analisis  # noqa: E402
+import cerebro  # noqa: E402
+import comparar  # noqa: E402
+import comun  # noqa: E402
+import disposicion  # noqa: E402
+import escena  # noqa: E402
+import geometria as geo  # noqa: E402
+import materiales as mt  # noqa: E402
+import objetos as ob  # noqa: E402
+
+CFG = comun.cargar_config()
+
+
+@pytest.fixture
+def png(tmp_path):
+    p = tmp_path / "a.png"
+    Image.new("RGB", (64, 48), (200, 30, 30)).save(p)
+    return p
+
+
+# ---------------------------------------------------------------- proveedores
+def test_peticion_openai_lmstudio(png):
+    prov = CFG["llm"]["proveedores"]["lmstudio"]
+    r = cerebro.peticion_openai(prov, "m", "sis", "hola", [png], 100)
+    assert r["url"] == "http://127.0.0.1:1234/v1/chat/completions"
+    assert "Authorization" not in r["headers"]
+    c = r["json"]["messages"][1]["content"]
+    assert c[0] == {"type": "text", "text": "hola"} and c[1]["image_url"]["url"].startswith("data:image/jpeg;base64,")
+    assert r["json"]["max_tokens"] == 100
+
+
+def test_peticion_openai_oficial(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "clave-de-prueba")
+    r = cerebro.peticion_openai(CFG["llm"]["proveedores"]["openai"], "m", "s", "p", [], 50)
+    assert r["headers"]["Authorization"] == "Bearer clave-de-prueba"
+    assert r["json"]["max_completion_tokens"] == 50 and "max_tokens" not in r["json"]
+    assert r["json"]["messages"][1]["content"] == "p"
+
+
+def test_peticion_sin_clave(monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    with pytest.raises(RuntimeError, match="OPENAI_API_KEY"):
+        cerebro.peticion_openai(CFG["llm"]["proveedores"]["openai"], "m", "s", "p", [], 50)
+
+
+def test_peticion_claude(png):
+    r = cerebro.peticion_claude(CFG["llm"]["proveedores"]["claude"], "modelo-x", "sis", "hola", [png], 100)
+    assert r["model"] == "modelo-x" and r["system"] == "sis" and r["max_tokens"] == 100
+    c = r["messages"][0]["content"]
+    assert c[0]["source"]["media_type"] == "image/jpeg" and c[-1] == {"type": "text", "text": "hola"}
+
+
+def test_config_sin_claves():
+    for n, p in CFG["llm"]["proveedores"].items():
+        assert p["tipo"] in ("openai", "anthropic"), n
+        assert set(p["modelos"]) == {"analista_vision", "modelador_codigo", "revisor"}, n
+        assert p.get("clave_env") is None or p["clave_env"].isupper()
+
+
+def test_ninguno_no_llama(monkeypatch):
+    monkeypatch.setattr(cerebro.requests, "post", lambda *a, **k: pytest.fail("no debe haber red"))
+    c = cerebro.Cerebro({"llm": {**CFG["llm"], "proveedor": "ninguno"}})
+    assert c.preguntar("revisor", "x") is None and c.programar("x") is None
+
+
+def test_fallo_del_llm_no_detiene(monkeypatch):
+    def falla(*a, **k):
+        raise cerebro.requests.ConnectionError("caido")
+    monkeypatch.setattr(cerebro.requests, "post", falla)
+    c = cerebro.Cerebro({"llm": {**CFG["llm"], "proveedor": "ollama"}}, log=lambda m: None)
+    assert c.preguntar("revisor", "x") is None
+    assert [x["ok"] for x in c.llamadas] == [False, False]
+
+
+@pytest.mark.parametrize("t", ['{"a": 1}', '<think>{"b":2}</think>\n```json\n{"a": 1}\n```', 'Claro: {"a": 1,} fin', '{"a": 1} {"c": 3}'])
+def test_extraer_json(t):
+    assert cerebro.extraer_json(t) == {"a": 1}
+
+
+def test_extraer_json_invalido():
+    with pytest.raises(ValueError):
+        cerebro.extraer_json("no hay nada")
+
+
+# ---------------------------------------------------------------- analisis
+@pytest.mark.parametrize("texto,tipo", [
+    ("window curtain", "cortina"), ("window", "ventana"), ("dining chair", "silla"), ("upper cabinet", "armario_alto"), ("base cabinet", "armario_bajo"),
+    ("rooster figurine", "figura"), ("wall outlet", "enchufe"), ("floor lamp", "lampara"), ("table lamp", "lampara"), ("coffee table", "mesa_centro"),
+    ("placemat", "mantel"), ("floor tile", "suelo"), ("wall", "pared"), ("mantel individual", "mantel"), ("kitchen stove", "cocina"), ("unicorn", None)])
+def test_tipo_de(texto, tipo):
+    assert analisis.tipo_de(texto) == tipo
+
+
+def test_normalizar_fusiona_y_corrige():
+    o = analisis.normalizar([
+        {"nombre": "jarron", "consulta": "vase", "instancias": 1}, {"nombre": "ramo", "consulta": "flower bouquet", "instancias": 1},
+        {"nombre": "gallo", "consulta": "rooster figurine", "ruta": "modelar_blender", "instancias": 2, "medidas_cm": [8, 8, 900]},
+        {"nombre": "robot", "consulta": "toy robot", "ruta": "modelar_blender", "apoyo": "encima de mesa", "instancias": "dos"}, "basura", {}])
+    por = {x["id"]: x for x in o}
+    assert set(por) == {"jarron", "gallo", "robot"}
+    assert por["gallo"]["ruta"] == "trellis" and por["gallo"]["max"] == 2 and por["gallo"]["medidas_cm"][2] <= 18
+    assert por["robot"]["ruta"] == "codigo" and por["robot"]["apoyo"] == "sobre" and por["robot"]["max"] == 1
+
+
+def test_catalogo_coherente():
+    from pathlib import Path as P
+    src = (P(escena.ROOT) / "scripts/blender/plantillas.py").read_text(encoding="utf-8")
+    for t, c in analisis.CATALOGO.items():
+        assert c["ruta"] in ("plantilla", "trellis", "plano", "tela", "ventana", "superficie"), t
+        assert c["apoyo"] in ("suelo", "pared", "techo", "sobre"), t
+        if c["ruta"] == "plantilla":
+            assert f"def {c['plantilla']}(" in src, t
+
+
+def test_analizar_usa_vocabulario_sin_llm(tmp_path):
+    c = cerebro.Cerebro({"llm": {**CFG["llm"], "proveedor": "ninguno"}})
+    r = analisis.analizar(c, [], tmp_path, lambda m: None)
+    assert r["fuente"] == "vocabulario" and len(r["objetos"]) == len(analisis.CATALOGO)
+
+
+def test_analizar_lista_manual(tmp_path):
+    (tmp_path / "objetos.json").write_text(json.dumps([{"nombre": "silla", "consulta": "chair", "instancias": 4}, {"nombre": "mesa", "consulta": "table"}]))
+    r = analisis.analizar(None, [], tmp_path, lambda m: None)
+    assert r["fuente"] == "manual" and {"silla", "mesa", "suelo", "pared", "ventana"} <= {o["tipo"] for o in r["objetos"]}
+
+
+# ---------------------------------------------------------------- geometria: habitacion sintetica
+F, W, H = 700.0, 640, 480
+
+
+@pytest.fixture(scope="module")
+def sala():
+    """Camara a 1.5 m girada 35 grados e inclinada 12; pared izquierda a x=-2, fondo a y=4, y un cubo de 0.6 m."""
+    g, i = np.radians(35), np.radians(12)
+    frente = np.array([-np.sin(g) * np.cos(i), np.cos(g) * np.cos(i), -np.sin(i)])
+    der = np.array([np.cos(g), np.sin(g), 0])
+    R = np.stack([der, np.cross(frente, der), frente], 1)        # columnas: ejes OpenCV en la sala
+    t = np.array([0, 0, 1.5])
+    v, u = np.mgrid[0:H, 0:W]
+    d = np.stack([(u + .5 - W / 2) / F, (v + .5 - H / 2) / F, np.ones((H, W))], -1) @ R.T
+    k, et = np.full((H, W), np.inf), np.zeros((H, W), int)
+
+    def plano(eje, val, e, lim=None):
+        with np.errstate(all="ignore"):
+            q = (val - t[eje]) / d[..., eje]
+            ok = (q > 0) & (q < k)
+            if lim is not None:
+                p = t + d * np.nan_to_num(q)[..., None]
+                for a, (lo, hi) in lim.items():
+                    ok &= (p[..., a] >= lo) & (p[..., a] <= hi)
+        k[ok], et[ok] = q[ok], e
+    plano(2, 0, 1)
+    plano(0, -2, 2)
+    plano(1, 4, 2)
+    c = {0: (-1.3, -.7), 1: (2.2, 2.8), 2: (0, .6)}
+    for eje, val in ((1, 2.2), (0, -.7), (2, .6)):
+        plano(eje, val, 3, {a: l for a, l in c.items() if a != eje})
+    P = np.stack([(u + .5 - W / 2) / F, (v + .5 - H / 2) / F, np.ones((H, W))], -1) * k[..., None]
+    return P, et
+
+
+def test_marco_y_paredes(sala):
+    P, et = sala
+    m = geo.marco_habitacion(P, et == 1, et == 2)
+    assert m["t"][2] == pytest.approx(1.5, abs=.02)
+    Q, N = geo.a_habitacion(P, m), geo.normales(P) @ m["R"].T
+    p = geo.buscar_paredes(Q, N, et == 2)
+    assert p["izquierda"] == pytest.approx(-2, abs=.05) and p["fondo"] == pytest.approx(4, abs=.05)
+    caja = geo.caja_objeto(Q, et == 3)
+    assert caja["max"][2] == pytest.approx(.6, abs=.03) and caja["min"][1] == pytest.approx(2.2, abs=.04)
+
+
+def test_proyeccion_ida_y_vuelta(sala):
+    P, et = sala
+    m = geo.marco_habitacion(P, et == 1, et == 2)
+    Q = geo.a_habitacion(P, m)
+    uv = geo.proyectar(Q[300:301, 400], m, F, W, H)[0]
+    assert uv[:2] == pytest.approx([400.5, 300.5], abs=.1)
+    M = np.array(geo.matriz_camara_blender(m))
+    assert np.linalg.det(M[:3, :3]) == pytest.approx(1) and M[2, 1] > .9      # Y de la camara hacia arriba
+
+
+def test_ajustar_pose(sala):
+    P, et = sala
+    m = geo.marco_habitacion(P, et == 1, et == 2)
+    rng = np.random.default_rng(0)
+    p = rng.random((6000, 3)) * .6 - [.3, .3, 0]
+    cara = rng.integers(0, 3, 6000)
+    lado = rng.integers(0, 2, 6000)
+    p[np.arange(6000), cara] = np.where(cara == 2, lado * .6, lado * .6 - .3)
+    r = geo.ajustar_pose(p, et == 3, P[..., 2], m, F, [-.85, 2.4, 0], 1.0, np.radians(np.arange(0, 90, 30)))
+    assert r["x"] == pytest.approx(-1, abs=.05) and r["y"] == pytest.approx(2.5, abs=.06) and r["puntuacion"] > .8
+
+
+def test_rect_minimo():
+    q = np.random.default_rng(1).random((4000, 2)) * [1.2, .7] - [.6, .35]
+    g = np.radians(20)
+    q = q @ np.array([[np.cos(g), np.sin(g)], [-np.sin(g), np.cos(g)]]) + [3, 1]
+    c, w, d, a = disposicion.rect_minimo(q)
+    assert c == pytest.approx([3, 1], abs=.03) and (w, d) == pytest.approx((1.2, .7), abs=.05) and np.degrees(a) == pytest.approx(20, abs=2)
+
+
+def test_encajar_cierra_rendijas():
+    def arm(a, b, pl="armario", pared="fondo"):
+        return {"pared": pared, "ruta": "plantilla", "plantilla": pl, "apoyo": "suelo", "pos": [(a + b) / 2, -.3, 0], "medidas": [b - a, .6, .9]}
+    e = {"paredes": {"fondo": 0.0, "izquierda": 0.0}, "objetos": [arm(.05, .5), arm(.56, 1.28, "cocina"), arm(1.3, 1.7)]}
+    disposicion._encajar(e)
+    lim = [disposicion._lim(o, 0) for o in e["objetos"]]
+    assert lim[0] == pytest.approx((0, .56)) and lim[1] == pytest.approx((.56, 1.28)) and lim[2] == pytest.approx((1.28, 1.7))
+
+
+def test_filtrar():
+    o = [{"consulta": "chair", "ruta": "trellis", "plantilla": None, "max": 4}, {"consulta": "door", "ruta": "plantilla", "plantilla": "puerta", "max": 3}]
+    d = [{"etiqueta": "chair", "puntuacion": x} for x in (.95, .5, .4, .3)] + [{"etiqueta": "door", "puntuacion": .69}]
+    assert len(disposicion.filtrar(d, o, False, .5)) == 4            # 3 sillas + puerta
+    assert [x["puntuacion"] for x in disposicion.filtrar(d, o, True, .5)] == [.95, .5]
+
+
+# ---------------------------------------------------------------- codigo del LLM, materiales, salida
+@pytest.mark.parametrize("c,ok", [
+    ("import bpy\ndef construir(w,d,h):\n    return []", True), ("import os\ndef construir(w,d,h):\n    return []", False),
+    ("def construir(w,d,h):\n    open('x')", False), ("import bpy\ndef construir(w,d,h):\n    bpy.ops.wm.save_as_mainfile()", False),
+    ("def construir(w,d,h):\n    return ().__class__", False), ("from subprocess import run\ndef construir(w,d,h): pass", False),
+    ("import bpy", False), ("def construir(:", False)])
+def test_validar_codigo(c, ok):
+    assert (ob.validar_codigo(c) is None) == ok
+
+
+def test_color_ida_y_vuelta():
+    c = np.array([.01, .2, .5, .9])
+    assert mt.a_srgb(mt.a_lineal(c)) == pytest.approx(c, abs=1e-6)
+
+
+def test_tenir_alcanza_el_color(tmp_path):
+    Image.fromarray(np.random.default_rng(0).integers(90, 160, (64, 64, 3), np.uint8)).save(tmp_path / "t.png")
+    r = mt.tenir(tmp_path / "t.png", [.55, .33, .15], tmp_path / "o.png")
+    m = mt.a_srgb(mt.a_lineal(np.asarray(Image.open(r)) / 255).reshape(-1, 3).mean(0))
+    assert m == pytest.approx([.55, .33, .15], abs=.02)
+
+
+def test_mosaico_repetible():
+    g = Image.fromarray(np.tile(np.linspace(0, 255, 256).astype(np.uint8)[None, :, None], (256, 1, 3)))
+    a = np.asarray(mt.hacer_mosaico(g)).astype(int)
+    assert np.abs(a[:, 0] - a[:, -1]).max() < 12
+
+
+def test_biblioteca_sin_red_no_falla(tmp_path, monkeypatch):
+    monkeypatch.setattr(mt, "D_LIB", tmp_path)
+    b = mt.Biblioteca({"materiales": {"polyhaven": False}}, lambda m: None)
+    assert b.familia("madera", [.5, .3, .1], tmp_path)["color"] == [.5, .3, .1]
+
+
+def test_layout_unreal(tmp_path):
+    o = {"instancia": "silla_1", "asset": "silla", "tipo": "silla", "pos": [1, -2, 0], "giro": np.pi / 2, "medidas": [.5, .5, .9],
+         "glb": str(tmp_path / "objetos/silla/SM_silla.glb")}
+    M = np.eye(4)
+    M[:3, :3] = [[1, 0, 0], [0, 0, -1], [0, 1, 0]]                   # camara de Blender mirando a +Y
+    M[:3, 3] = [0, -4, 1.5]
+    e = {"nombre": "x", "limites": {"x0": 0, "x1": 3, "y0": -4, "y1": 0}, "techo": 2.4, "objetos": [o], "camara": M.tolist(), "W": 100, "H": 100, "f": 100}
+    l = escena.layout_unreal(e, tmp_path)
+    assert l["objetos"][0]["posicion"] == [100, 200, 0] and l["objetos"][0]["rotacion"]["yaw"] == -90
+    assert l["objetos"][0]["glb"] == "objetos/silla/SM_silla.glb"
+    assert l["camara"]["rotacion"]["yaw"] == -90 and l["camara"]["posicion"] == [0, 400, 150]
+
+
+def test_leer_ids(tmp_path):
+    a = np.zeros((4, 4, 3), np.uint8)
+    n = 300
+    a[1, 1] = [round((n % 16) / 15 * 255), round((n // 16 % 16) / 15 * 255), round((n // 256) / 15 * 255)]
+    Image.fromarray(a).save(tmp_path / "i.png")
+    assert comparar.leer_ids(tmp_path / "i.png", (4, 4))[1, 1] == n
+
+
+def test_grafo_reintenta_y_termina(monkeypatch, tmp_path):
+    """El grafo completo con etapas simuladas: una correccion vuelve a ensamblar y luego exporta."""
+    orden = []
+    for n in escena.ETAPAS:
+        if n != "revisar":
+            monkeypatch.setattr(escena, n, lambda c, n=n: orden.append(n) or {})
+    monkeypatch.setattr(escena, "revisar", lambda c, r: orden.append("revisar") or {"siguiente": "ensamblar" if r == 0 else "exportar"})
+
+    class C:
+        informe, tmp = {"tiempos_s": {}}, tmp_path
+        log = staticmethod(lambda m: None)
+        anotar = staticmethod(lambda *a, **k: None)
+    escena.construir_grafo(C()).invoke({"ronda": 0})
+    assert orden == escena.ETAPAS[:-1] + ["ensamblar", "revisar", "exportar"]
+    orden.clear()
+    s = escena.construir_grafo(C(), "pausas").invoke({"ronda": 0})
+    assert s["pausado"] == "maqueta" and orden[-1] == "maqueta"
+    orden.clear()
+    escena.construir_grafo(C(), desde="materiales").invoke({"ronda": 1})
+    assert orden[0] == "materiales" and orden[-1] == "exportar"
