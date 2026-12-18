@@ -361,3 +361,17 @@ def test_igualar_contraste_solo_aumenta():
     m = np.ones((128, 128), bool)
     assert np.asarray(materiales.igualar_contraste(flojo, fuerte, m)).std() > 1.8 * np.asarray(flojo).std()
     assert abs(np.asarray(materiales.igualar_contraste(Image.fromarray(fuerte), np.asarray(flojo), m)).std() - fuerte.std()) < 2
+
+
+def test_madera_de_la_foto_no_reutiliza_una_textura_vieja(tmp_path):
+    import materiales
+    from PIL import Image
+    b = materiales.Biblioteca({"polyhaven": False})
+    rutas = []
+    for c in ("red", "green"):
+        Image.new("RGB", (8, 8), c).save(tmp_path / "madera.png")
+        b.propias["madera"] = {"base": str(tmp_path / "madera.png"), "escala_m": .4}
+        m = b.familia("madera", [.5, .3, .2], tmp_path / "t")
+        assert m["escala_m"] == .4
+        rutas.append(m["tex"]["base"])
+    assert rutas[0] != rutas[1]

@@ -124,7 +124,8 @@ class Biblioteca:
         ids, esc, rug, metal, girar = FAMILIAS[nombre]
         mia = self.propias.get(nombre)
         if mia:
-            base = tenir(Path(mia["base"]), color, destino / f"T_{slug(nombre)}_foto_{_h(color)}.jpg", 1.0)
+            marca = hashlib.sha1(Path(mia["base"]).read_bytes()).hexdigest()[:6]   # otra foto, otra textura: no reutilizar la anterior
+            base = tenir(Path(mia["base"]), color, destino / f"T_{slug(nombre)}_foto_{_h(color)}_{marca}.jpg", 1.0)
             return {"color": color, "tex": {"base": str(base)}, "escala_m": mia["escala_m"], "rug": rug, "metal": metal,
                     "girar": girar, "familia": nombre, "origen": "foto + FLUX"}
         for pid in ids:
