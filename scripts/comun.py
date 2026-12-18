@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 import re
 import subprocess
 import sys
@@ -98,3 +99,32 @@ def blender(cfg: dict, script: Path, *args, log_nombre: str = "blender", timeout
         err = [l for l in salida.splitlines() if l.strip()][-12:]
         raise BlenderError(f"{Path(script).name} fallo (codigo {r.returncode}): " + " | ".join(err)[-1200:])
     return salida
+
+
+class Turno:
+    """Una sola corrida a la vez: dos se quitarian la memoria y el modelo de LM Studio. El cerrojo muere con el proceso."""
+
+    def __init__(self, ruta: Path | None = None):
+        self.ruta, self.fh = ruta or D_LOG / "en_marcha.lock", None
+
+    def tomar(self) -> bool:
+        self.ruta.parent.mkdir(parents=True, exist_ok=True)
+        self.fh = open(self.ruta, "a+")
+        try:
+            if os.name == "nt":
+                import msvcrt
+                self.fh.seek(0)
+                msvcrt.locking(self.fh.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(self.fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except OSError:
+            self.fh.close()
+            self.fh = None
+            return False
+
+    def soltar(self):
+        if self.fh:
+            self.fh.close()
+            self.fh = None

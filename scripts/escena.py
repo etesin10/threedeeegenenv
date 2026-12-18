@@ -35,7 +35,7 @@ import materiales as mt  # noqa: E402
 import objetos as ob  # noqa: E402
 import vision  # noqa: E402
 from cerebro import Cerebro  # noqa: E402
-from comun import (D_IN, D_LIB, D_OUT, IMG_EXT, ROOT, BlenderError, Registro, blender, cargar_config, config_p3d,  # noqa: E402
+from comun import (D_IN, D_LIB, D_OUT, IMG_EXT, ROOT, BlenderError, Registro, Turno, blender, cargar_config, config_p3d,  # noqa: E402
                    guardar_json, leer_json, modulos_p3d, slug)
 
 S_MONTAR = ROOT / "scripts" / "blender" / "montar_escena.py"
@@ -672,6 +672,10 @@ def main() -> int:
     if not nombres:
         print("No hay escenas pendientes en 01_entrada. Crea una carpeta con una imagen (o un .txt) dentro.")
         return 0
+    turno = Turno()
+    if not turno.tomar():
+        print("Ya hay otra escena en marcha. Espera a que termine (incluida la recarga de LM Studio).")
+        return 3
     malos = 0
     for n in nombres:
         malos += procesar(cfg, n, rev, a.desde, a.continuar)["estado"] == "error"

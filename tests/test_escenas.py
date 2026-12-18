@@ -388,3 +388,12 @@ def test_resolver_luces_recupera_el_reparto():
     f = comparar.resolver_luces(capas, foto, [("pared", np.ones((h, w), bool))])
     assert .2 < f["ventana"] / f["interior"] < .5
     assert comparar.resolver_luces(capas, foto, [])["ventana"] == 1.0
+
+
+def test_solo_una_corrida_a_la_vez(tmp_path):
+    import comun
+    a, b = comun.Turno(tmp_path / "x.lock"), comun.Turno(tmp_path / "x.lock")
+    assert a.tomar() and not b.tomar()
+    a.soltar()
+    assert b.tomar()
+    b.soltar()
