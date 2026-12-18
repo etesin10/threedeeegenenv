@@ -75,26 +75,35 @@ def corregir(c, e: dict, r: dict, primera: bool) -> bool:
             luz[k] = np.clip(x / x.max(), .25, 1).tolist()
         return True
     # color por material: lo que queda tras la exposicion global
-    cambios, hechos = [], set()
+    grupos, por = {}, {o["instancia"]: o for o in e["objetos"]}
     for n, v in col.items():
-        f = np.exp(.65 * (np.log(np.maximum(v["foto"], 2e-3) / np.maximum(v["render"], 2e-3)) - g))
-        f = np.clip(f, .5, 1.8)
-        if np.abs(f - 1).max() < .04:
-            continue
+        q = np.log(np.maximum(v["foto"], 2e-3) / np.maximum(v["render"], 2e-3)) - g
         if n.startswith("M_arq_"):
             k = n[6:]
-            if k in ("vidrio",) or k.startswith("exterior"):
-                continue
-            _escalar(c, e["materiales_arq"].get(k), f, c.salida / "objetos" / "arquitectura" / "texturas")
-            continue
-        o = next((o for o in e["objetos"] if o["instancia"] == n), None)
-        if not o or o["asset"] in hechos or v["px"] < 60:
-            continue
-        hechos.add(o["asset"])
-        cambios.append((o["asset"], f))
+            m = e["materiales_arq"].get(k)
+            if k.startswith("exterior") and m:          # lo que brilla fuera: se ajusta la emision, sin compensar la exposicion
+                m["emision"] = float(np.clip(m.get("emision", 1) * np.exp(np.clip(q.mean() - .2 * g, -1, .5)), .05, 6))
+            elif k != "vidrio":
+                f = _factor(q)
+                if np.abs(f - 1).max() >= .03:
+                    _escalar(c, m, f, c.salida / "objetos" / "arquitectura" / "texturas")
+        elif n in por and v["px"] >= 60:
+            o = por[n]                                  # los muebles de un mismo juego comparten correccion
+            clave = "armario" if o["tipo"].startswith("armario") else o["tipo"] if o["ruta_real"] != "trellis" else o["asset"]
+            grupos.setdefault(clave, []).append((o["asset"], q, v["px"]))
+    cambios = {}
+    for xs in grupos.values():
+        f = _factor(np.average([q for _, q, _ in xs], axis=0, weights=[p for *_, p in xs]))
+        if np.abs(f - 1).max() >= .03:
+            cambios.update({a: f for a, *_ in xs})
     if cambios:
-        tenir_glbs(c, e, dict(cambios))
+        tenir_glbs(c, e, cambios)
     return True
+
+
+def _factor(q) -> np.ndarray:
+    """Factor lineal por canal: la luminosidad se corrige casi entera; el matiz, con mas cautela."""
+    return np.clip(np.exp(.8 * q.mean() + .6 * (q - q.mean())), .5, 1.8)
 
 
 def _escalar(c, m: dict | None, f, d: Path):

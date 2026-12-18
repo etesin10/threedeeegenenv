@@ -76,6 +76,7 @@ class Biblioteca:
         self.dir = D_LIB / "materiales"
         self.dir.mkdir(parents=True, exist_ok=True)
         self.sin_red = not self.cfg.get("polyhaven", True)
+        self.propias: dict[str, dict] = {}                # familia -> {base, escala_m} sacada de la foto de la escena
 
     def _mb(self) -> float:
         return sum(f.stat().st_size for f in self.dir.glob("*/ph_*")) / 1e6
@@ -121,6 +122,11 @@ class Biblioteca:
     def familia(self, nombre: str, color: list[float], destino: Path, fuerza=.9) -> dict:
         """Especificacion de material de una familia, con la textura tenida al color dado."""
         ids, esc, rug, metal, girar = FAMILIAS[nombre]
+        mia = self.propias.get(nombre)
+        if mia:
+            base = tenir(Path(mia["base"]), color, destino / f"T_{slug(nombre)}_foto_{_h(color)}.jpg", 1.0)
+            return {"color": color, "tex": {"base": str(base)}, "escala_m": mia["escala_m"], "rug": rug, "metal": metal,
+                    "girar": girar, "familia": nombre, "origen": "foto + FLUX"}
         for pid in ids:
             t = self.textura(pid)
             if t:
@@ -143,6 +149,28 @@ def tenir(src: Path, color, dst: Path, fuerza=1.0) -> Path:
     g = (a_lineal(color[:3]) / np.maximum(t.reshape(-1, 3).mean(0), 1e-3)) ** fuerza
     Image.fromarray((a_srgb(t * g) * 255).astype(np.uint8)).save(dst, quality=93)
     return dst
+
+
+def _detalle(a: np.ndarray, m: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """(log-luminancia suavizada, detalle fino), ignorando lo que queda fuera de la mascara."""
+    from scipy import ndimage
+    l = np.log(np.maximum(a_lineal(a[..., :3].astype(float) / 255) @ [.2126, .7152, .0722], 2e-3))
+    w = np.ones(l.shape) if m is None else m.astype(float)
+    s = max(l.shape) / 12
+    base = ndimage.gaussian_filter(l * w, s, mode="nearest") / np.maximum(ndimage.gaussian_filter(w, s, mode="nearest"), 1e-3)
+    return base, l - base
+
+
+def igualar_contraste(tex: Image.Image, foto: np.ndarray, m: np.ndarray, tope=2.5) -> Image.Image:
+    """Aumenta el contraste fino de la textura hasta el que tiene el material en la foto. Nunca lo reduce."""
+    if m.sum() < 400:
+        return tex
+    a = np.asarray(tex.convert("RGB").resize((foto.shape[1], foto.shape[0]), Image.LANCZOS))
+    quiero, tengo = (float(np.subtract(*np.percentile(d, (90, 10)))) for d in (_detalle(foto, m)[1][m], _detalle(a)[1]))
+    g = float(np.clip(quiero / max(tengo, 1e-3), 1, tope))
+    t = a_lineal(np.asarray(tex.convert("RGB"), float) / 255)
+    med = np.exp(np.log(np.maximum(t, 2e-3)).reshape(-1, 3).mean(0))
+    return Image.fromarray((a_srgb(med * (np.maximum(t, 2e-3) / med) ** g) * 255).astype(np.uint8))
 
 
 def hacer_mosaico(img: Image.Image, mezcla=.18) -> Image.Image:

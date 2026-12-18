@@ -12,6 +12,7 @@ Uso:
 from __future__ import annotations
 
 import argparse
+import copy
 import datetime as dt
 import json
 import shutil
@@ -39,6 +40,7 @@ from comun import (D_IN, D_LIB, D_OUT, IMG_EXT, ROOT, BlenderError, Registro, bl
 
 S_MONTAR = ROOT / "scripts" / "blender" / "montar_escena.py"
 ETAPAS = ["preparar", "analizar", "medir", "maqueta", "objetos", "materiales", "ensamblar", "revisar", "exportar"]
+PASADAS_COLOR = 6
 PAUSAS = ("maqueta", "objetos", "revisar")
 
 PROMPT_REVISOR = """Imagen 1: la foto de referencia. Imagen 2: el render de la escena 3D reconstruida con la misma camara.
@@ -152,6 +154,7 @@ def medir(c: Ctx) -> dict:
     """SAM 3 + MoGe-2 -> habitacion, camara y cajas a escala real."""
     an = leer_json(c.tmp / "analisis.json")
     c.usar_comfy()
+    (c.tmp / "madera_foto.json").unlink(missing_ok=True)
     masc = c.tmp / "mascaras"
     if masc.exists():
         shutil.rmtree(masc)
@@ -205,10 +208,17 @@ def objetos(c: Ctx, solo: set[str] | None = None) -> dict:
     grupos: dict[str, list[dict]] = {}
     for o in e["objetos"]:
         grupos.setdefault(o["asset"], []).append(o)
+    if not solo:                                       # rehacer la etapa parte de lo medido, no de los ajustes de la vez anterior
+        e["luz"] = {}
+        for o in e["objetos"]:
+            o.pop("tinte", None)
+            o.update(o.setdefault("medido", {k: copy.deepcopy(o[k]) for k in ("pos", "giro", "medidas")}) | {"escala": 1.0})
     dirobj = c.salida / "objetos"
     res, fallidos = {}, []
     # 1) plantillas, planos y telas: segundos
     lote, pend = [], []
+    if not solo:
+        _madera_de_foto(c, e, img)
     for a, insts in grupos.items():
         if solo and a not in solo:
             continue
@@ -290,10 +300,11 @@ def _construir_lote(c: Ctx, lote: list[dict]):
 def materiales(c: Ctx) -> dict:
     """Materiales de la arquitectura: suelo, paredes, zocalo, ventana y lo que se ve por ella."""
     e, img, col = c.escena, c.img(), {}
+    _madera_de_foto(c, e, img)
     d = c.salida / "objetos" / "arquitectura" / "texturas"
     col, desc = e["colores"], e.get("descripciones", {})
     M = {"techo": {"color": col.get("techo", [.90, .87, .80]), "rug": .9}, "vidrio": {"color": [1, 1, 1], "rug": .02, "transmision": 1.0}}
-    M["pared"] = _de_familia(c, mt.familia_de(desc.get("pared", ""), "yeso"), col.get("pared", [.85, .8, .7]), d)
+    M["pared"] = _de_familia(c, mt.familia_de(desc.get("pared", "").lower().split(" with ")[0], "yeso"), col.get("pared", [.85, .8, .7]), d)
     M["suelo"] = _suelo(c, e, img, desc.get("suelo", ""), col.get("suelo", [.6, .52, .42]), d)
     madera = None
     for v in e["ventanas"]:                            # color del marco: borde de la mascara de la ventana
@@ -333,7 +344,49 @@ def _exterior(img, v, dst: Path) -> dict:
     s = Image.fromarray(a).crop((x0, y0, x1, y1)).resize((768, 768), Image.LANCZOS).filter(ImageFilter.GaussianBlur(9))
     dst.parent.mkdir(parents=True, exist_ok=True)
     s.save(dst, quality=92)
-    return {"color": [1, 1, 1], "tex": {"base": str(dst)}, "emision": 2.6, "rug": 1}
+    return {"color": [1, 1, 1], "tex": {"base": str(dst)}, "emision": 1.0, "rug": 1}
+
+
+def _textura_flux(c: Ctx, parche: np.ndarray, m: np.ndarray, prompt: str, nombre: str) -> Image.Image:
+    """Parche de la foto -> textura repetible con el mismo dibujo y el mismo contraste."""
+    import workflows
+    crudo = c.tmp / f"{nombre}_parche.png"
+    Image.fromarray(parche).save(crudo)
+    c.usar_comfy()
+    out = c.comfy.run(workflows.flux_reference(c.cfg_p3d, prompt, c.cfg["agente"]["semilla"], f"escenas3d/{c.nombre}_{nombre}", c.comfy.upload_image(crudo)), 600)
+    g = c.comfy.collect(out, (".png",))
+    if not g:
+        raise RuntimeError("FLUX no devolvio imagen")
+    return mt.hacer_mosaico(mt.igualar_contraste(Image.open(g[-1]), parche, m))
+
+
+def _madera_de_foto(c: Ctx, e: dict, img) -> None:
+    """Veta de los muebles de la foto, compartida por todos. Si algo falla, queda la madera de Poly Haven."""
+    f = c.tmp / "madera_foto.json"
+    if not f.exists():
+        arm = [o for o in e["objetos"] if o["plantilla"] in ("armario", "estanteria") and mt.familia_de(o.get("descripcion", ""), "madera") == "madera"]
+        if not arm:
+            return
+        o = max(arm, key=lambda o: o["area"])
+        try:
+            w, d, h = o["medidas"]
+            co, si = np.cos(o["giro"]), np.sin(o["giro"])
+            ux, fr = np.array([co, si, 0]), np.array([si, -co, 0])
+            lado = min(w, h) * .6
+            p = np.array(o["pos"]) + fr * d / 2 + np.array([0, 0, h * .55])
+            up = np.array([0, 0, lado / 2])
+            esq = np.array([p - ux * lado / 2 + up, p + ux * lado / 2 + up, p + ux * lado / 2 - up, p - ux * lado / 2 - up])
+            t = geo.rectificar(img, esq, e["marco"], e["f"], (1024, 1024), geo.cargar_mascara(o["mascara"]))
+            tex = _textura_flux(c, t[..., :3], t[..., 3] > 127,
+                                "Seamless tileable flat texture scan of this exact wood veneer, same wood species, same color and same visible grain, "
+                                "grain running vertically, one continuous wood surface, uniform diffuse lighting, no doors, no handles, no joints, no shadows.", "madera")
+            tex.transpose(Image.ROTATE_90).save(c.tmp / "madera_foto.png")   # la biblioteca guarda la veta en horizontal
+            guardar_json(f, {"base": str(c.tmp / "madera_foto.png"), "escala_m": max(lado, .35)})
+            c.log("  materiales: veta de la madera sacada de la foto")
+        except Exception as ex:
+            c.log(f"    madera: {type(ex).__name__}: {str(ex)[:150]}; uso Poly Haven")
+            return
+    c.bib.propias["madera"] = leer_json(f)
 
 
 def _suelo(c: Ctx, e, img, desc, color, d: Path) -> dict:
@@ -351,19 +404,13 @@ def _suelo(c: Ctx, e, img, desc, color, d: Path) -> dict:
             return base
         x, y, lado = mejor
         esq = np.array([[x, y + lado, 0], [x + lado, y + lado, 0], [x + lado, y, 0], [x, y, 0]])
-        t = Image.fromarray(geo.rectificar(img, esq, e["marco"], e["f"], (1024, 1024)))
-        crudo = d / "suelo_parche.png"
+        t = geo.rectificar(img, esq, e["marco"], e["f"], (1024, 1024), m)
+        pr = (f"Seamless tileable top-down texture scan of this exact floor: {ob.sin_colores(desc) if desc else 'vinyl floor'}, same repeating pattern, same tile size "
+              "and colors, perfectly flat orthographic view, sharp, uniform diffuse lighting, no shadows, no objects, no perspective.")
         d.mkdir(parents=True, exist_ok=True)
-        t.save(crudo)
-        import workflows
-        c.usar_comfy()
-        pr = (f"Seamless tileable top-down texture scan of this exact floor: {desc or 'vinyl floor'}, same repeating pattern, same tile size and colors, "
-              "perfectly flat orthographic view, sharp, uniform diffuse lighting, no shadows, no objects, no perspective.")
-        out = c.comfy.run(workflows.flux_reference(c.cfg_p3d, pr, c.cfg["agente"]["semilla"], f"escenas3d/{c.nombre}_suelo", c.comfy.upload_image(crudo)), 600)
-        g = c.comfy.collect(out, (".png",))
-        c._soltar_comfy()
         tex = d / "T_suelo_generado.png"
-        mt.hacer_mosaico(Image.open(g[-1])).save(tex)
+        _textura_flux(c, t[..., :3], t[..., 3] > 127, pr, "suelo").save(tex)
+        c._soltar_comfy()
         final = d / "T_suelo_BaseColor.jpg"
         final.unlink(missing_ok=True)
         mt.tenir(tex, color, final)
@@ -403,13 +450,13 @@ def ensamblar(c: Ctx) -> dict:
     for k, v in (("luz", {}),):
         e.setdefault(k, v)
     medidas = []
-    for n in range(4):
+    for n in range(PASADAS_COLOR):
         c.guardar(e)
         blender(c.cfg, S_MONTAR, c.tmp / "escena.json", "render", c.tmp, log_nombre=f"montar_{c.nombre}")
         r = comparar.medir(c.referencia, c.tmp / "control.png", c.tmp / "ids.png", leer_json(c.tmp / "ids.json"), e)
         medidas.append(r["error_color"])
         c.log(f"  igualar luz y color, pasada {n + 1}: error {r['error_color']:.3f}")
-        if n == 3 or (n and medidas[-2] - medidas[-1] < .002):
+        if n == PASADAS_COLOR - 1 or (n > 1 and medidas[-2] - medidas[-1] < .002):
             break
         if not comparar.corregir(c, e, r, primera=n == 0):
             break

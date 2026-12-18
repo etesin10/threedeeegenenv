@@ -301,3 +301,27 @@ def test_grafo_reintenta_y_termina(monkeypatch, tmp_path):
     orden.clear()
     escena.construir_grafo(C(), desde="materiales").invoke({"ronda": 1})
     assert orden[0] == "materiales" and orden[-1] == "exportar"
+
+
+def test_sin_colores_deja_mandar_a_la_foto():
+    import objetos
+    assert objetos.sin_colores("small ceramic rooster figurine with red comb and green body") == "small ceramic rooster figurine with comb and body"
+    assert objetos.sin_colores("cream colored metal range hood") == "metal range hood"
+    assert objetos.sin_colores("wooden chair, carved legs") == "wooden chair, carved legs"
+    assert objetos.sin_colores("red") == "red"
+
+
+def test_hoja_de_revision_empareja_recorte_y_referencia(tmp_path):
+    import objetos
+    from types import SimpleNamespace as NS
+    from PIL import Image
+    for a, col in (("a_recorte", "red"), ("a_r", "blue")):
+        Image.new("RGB", (50, 80), col).save(tmp_path / f"{a}.png")
+    visto = {}
+    def preguntar(rol, prompt, imgs):
+        visto["im"] = Image.open(imgs[0]).convert("RGB")
+        return {"malas": [{"numero": 1, "problema": "color", "ajuste": "brown body."}, {"numero": 9}]}
+    t = {"asset": "a", "desc": "x", "ref": str(tmp_path / "a_r.png")}
+    malas = objetos._revisar_hoja(NS(cerebro=NS(preguntar=preguntar), log=lambda *_: None), [t], tmp_path)
+    assert malas == [t] and t["ajuste"] == "brown body, "
+    assert visto["im"].getpixel((160, 160)) == (255, 0, 0) and visto["im"].getpixel((480, 160)) == (0, 0, 255)

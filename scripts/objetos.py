@@ -11,13 +11,14 @@ import ast
 import copy
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 import time
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageOps
 
 import geometria as geo
 import materiales as mt
@@ -31,10 +32,20 @@ PROMPT_REF = ("Product photo of one single {desc}, the complete object fully vis
               "same design, shape, colors and materials as the input image, front three-quarter view from slightly above, centered, "
               "plain pure white background, soft even studio lighting, no shadows, nothing else in the image.")
 
-PROMPT_HOJA = """La imagen es una hoja con {n} referencias numeradas. Cada una debe mostrar UN solo objeto completo, aislado sobre fondo blanco,
-listo para generar un modelo 3D. Lo que se espera en cada numero:
+COLORES = re.compile(r"\b(?:light|dark|pale|bright)?[ -]?(?:red|green|blue|yellow|orange|brown|white|black|gr[ae]y|beige|cream|pink|purple|gold(?:en)?|tan|avocado)"
+                     r"(?:[ -]colou?red)?\b(?: and (?=\w+ed\b))?", re.I)
+
+
+def sin_colores(desc: str) -> str:
+    """El color lo manda el recorte: si el LLM lo describe mal, FLUX obedeceria al texto y no a la foto."""
+    return " ".join(COLORES.sub(" ", desc).split()) or desc
+
+
+PROMPT_HOJA = """La imagen es una hoja con {n} casillas numeradas. En cada casilla, a la IZQUIERDA el recorte de la foto original (puede estar tapado o borroso)
+y a la DERECHA la referencia limpia. La referencia debe mostrar UN solo objeto completo, aislado sobre fondo blanco, listo para generar un modelo 3D. Lo que se espera en cada numero:
 {lista}
-Marca como malas SOLO las que tengan un defecto claro: objeto equivocado, partes cortadas o que faltan, varios objetos o fondo con escena.
+Marca como malas SOLO las que tengan un defecto claro: objeto equivocado, partes cortadas o que faltan, varios objetos, fondo con escena,
+o colores o forma claramente distintos a los del recorte de su izquierda.
 Responde: {{"malas": [{{"numero": 1, "problema": "...", "ajuste": "frase corta en ingles para corregir el prompt"}}]}}"""
 
 PROMPT_CODIGO = """Escribe una funcion Python para Blender 5 que modele: {desc}
@@ -120,7 +131,7 @@ def generar_referencias(ctx, tareas: list[dict], img: Image.Image, carpeta: Path
             up = ctx.comfy.upload_image(Path(usuario) if usuario else crudo)
             mejor = None
             for k in range(2):
-                wf = workflows.flux_reference(cfg, PROMPT_REF.format(desc=t["desc"], extra=t.get("ajuste", "")),
+                wf = workflows.flux_reference(cfg, PROMPT_REF.format(desc=sin_colores(t["desc"]), extra=t.get("ajuste", "")),
                                               ctx.cfg["agente"]["semilla"] + 10 * ronda + k, f"escenas3d/{t['asset']}_ref", up)
                 try:
                     r = ctx.comfy.collect(ctx.comfy.run(wf, cfg["comfyui"]["timeout_referencia_s"]), (".png",))
@@ -144,14 +155,16 @@ def generar_referencias(ctx, tareas: list[dict], img: Image.Image, carpeta: Path
 
 def _revisar_hoja(ctx, tareas, carpeta) -> list[dict]:
     n = len(tareas)
-    col = min(4, n)
-    L = 384
-    hoja = Image.new("RGB", (col * L, ((n - 1) // col + 1) * L), "white")
+    col = min(2, n) if n <= 8 else 3
+    L = 320
+    hoja = Image.new("RGB", (col * 2 * L, ((n - 1) // col + 1) * L), "white")
     dib = ImageDraw.Draw(hoja)
     for i, t in enumerate(tareas):
-        x, y = i % col * L, i // col * L
-        hoja.paste(Image.open(t["ref"]).convert("RGB").resize((L, L)), (x, y))
-        dib.rectangle((x, y, x + L - 1, y + L - 1), outline="gray")
+        x, y = i % col * 2 * L, i // col * L
+        for k, f in enumerate((carpeta / f"{t['asset']}_recorte.png", t["ref"])):
+            im = ImageOps.pad(Image.open(f).convert("RGB"), (L, L), color="white")
+            hoja.paste(im, (x + k * L, y))
+        dib.rectangle((x, y, x + 2 * L - 1, y + L - 1), outline="gray", width=3)
         dib.text((x + 8, y + 4), str(i + 1), fill="red", font_size=36)
     p = carpeta / "hoja_referencias.png"
     hoja.save(p)
@@ -180,7 +193,9 @@ def generar_trellis(ctx, t: dict, carpeta: Path) -> dict:
     cfg["mid_poly"].update(triangulos_objetivo=tri, triangulos_max=int(tri * 1.2), triangulos_min=int(tri * .4))
     cfg["trellis"]["resolucion_forma"] = ctx.cfg["objetos"]["resolucion_forma"]
     cfg["texturas"]["resolucion"] = ctx.cfg["objetos"]["textura"] if tam != "pequeno" else 1024
-    clave = f"{slug(t['tipo'])}_{huella(Path(t['ref']).read_bytes(), tri, cfg['trellis'], cfg['texturas'])}"
+    if tam == "pequeno":
+        cfg["mid_poly"]["remesh_resolucion"] = 512
+    clave = f"{slug(t['tipo'])}_{huella(Path(t['ref']).read_bytes(), tri, cfg['trellis'], cfg['texturas'], cfg['mid_poly']['remesh_resolucion'])}"
     d = en_biblioteca(clave)
     if d:
         ctx.log(f"    {t['asset']}: ya estaba en la biblioteca ({clave})")
