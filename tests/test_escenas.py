@@ -397,3 +397,20 @@ def test_solo_una_corrida_a_la_vez(tmp_path):
     a.soltar()
     assert b.tomar()
     b.soltar()
+
+
+def test_color_comun_de_un_juego_de_muebles(tmp_path):
+    import materiales
+    import numpy as np
+    from PIL import Image
+    img = np.zeros((60, 90, 3), np.uint8)
+    img[:, :30], img[:, 30:60], img[:, 60:] = (60, 30, 10), (120, 60, 20), (240, 200, 150)
+    objs = []
+    for i, a in enumerate((900, 1800, 900)):
+        m = np.zeros((60, 90), np.uint8)
+        m[:, i * 30:(i + 1) * 30] = 255
+        Image.fromarray(m).save(tmp_path / f"{i}.png")
+        objs.append({"mascara": str(tmp_path / f"{i}.png"), "area": a})
+    c = np.array(materiales.color_comun(img, objs)) * 255
+    assert np.allclose(c, (120, 60, 20), atol=2)
+    assert materiales.color_comun(img, []) is None

@@ -69,6 +69,16 @@ def colores_dominantes(img: np.ndarray, m: np.ndarray, k=3) -> list[list[float]]
     return c[np.argsort(-np.bincount(et, minlength=k))].tolist()
 
 
+def color_comun(img: np.ndarray, objs: list[dict]) -> list[float] | None:
+    """Color de un juego de muebles: mediana de sus colores ponderada por lo que se ve de cada uno."""
+    if not objs:
+        return None
+    cs = a_lineal(np.array([color_mascara(img, geo.cargar_mascara(o["mascara"])) for o in objs]))
+    orden = np.argsort(cs.sum(1))
+    w = np.cumsum([objs[i]["area"] for i in orden])
+    return a_srgb(cs[orden[int(np.searchsorted(w, w[-1] / 2))]]).tolist()
+
+
 # ------------------------------------------------------------------ Poly Haven
 class Biblioteca:
     def __init__(self, cfg: dict, log=print):
@@ -168,7 +178,7 @@ def igualar_contraste(tex: Image.Image, foto: np.ndarray, m: np.ndarray, tope=2.
         return tex
     a = np.asarray(tex.convert("RGB").resize((foto.shape[1], foto.shape[0]), Image.LANCZOS))
     quiero, tengo = (float(np.subtract(*np.percentile(d, (90, 10)))) for d in (_detalle(foto, m)[1][m], _detalle(a)[1]))
-    g = float(np.clip(quiero / max(tengo, 1e-3), 1, tope))
+    g = float(np.clip(1.3 * quiero / max(tengo, 1e-3), 1, tope))   # 1.3: la curva de AgX aplana el contraste
     t = a_lineal(np.asarray(tex.convert("RGB"), float) / 255)
     med = np.exp(np.log(np.maximum(t, 2e-3)).reshape(-1, 3).mean(0))
     return Image.fromarray((a_srgb(med * (np.maximum(t, 2e-3) / med) ** g) * 255).astype(np.uint8))
@@ -199,6 +209,8 @@ def para_objeto(o: dict, img: np.ndarray, bib: Biblioteca, destino: Path, colore
     """(materiales por hueco, params extra) de un objeto de plantilla."""
     m = geo.cargar_mascara(o["mascara"])
     c = color_mascara(img, m)
+    if o["tipo"].startswith("armario"):                # mismo juego, mismo color: las diferencias de la foto son luz
+        c = colores_escena.get("armario", c)
     desc, pl = o.get("descripcion", "").lower(), o["plantilla"]
     if pl in ("armario", "estanteria", "puerta"):
         fam = familia_de(desc, "madera")

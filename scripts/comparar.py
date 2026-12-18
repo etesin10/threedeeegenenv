@@ -196,11 +196,14 @@ def tenir_glbs(c, e: dict, factores: dict[str, np.ndarray]):
     for a, f in factores.items():
         o = next(o for o in e["objetos"] if o["asset"] == a)
         ac = np.array(o.get("tinte", [1, 1, 1])) * f
-        lim = (.4, 3) if o["ruta_real"] == "trellis" else (.3, 3)
+        lim = (.4, 6) if o["ruta_real"] == "trellis" else (.3, 3)
         nuevo = np.clip(ac, *lim)
+        lum = float(np.exp(np.log(nuevo).mean()))
+        if o["ruta_real"] == "trellis":                # el color ya viene de la foto: solo se matiza
+            nuevo = lum * np.clip(nuevo / lum, .8, 1.25)
         f = nuevo / np.array(o.get("tinte", [1, 1, 1]))
         for k in e["objetos"]:
             if k["asset"] == a:
                 k["tinte"] = nuevo.tolist()
-        lote.append({"glb": o["glb"], "fbx": o["fbx"], "nombre": a, "factor": f.tolist()})
+        lote.append({"glb": o["glb"], "fbx": o["fbx"], "nombre": a, "factor": f.tolist(), "neutros": o["ruta_real"] == "trellis"})
     blender(c.cfg, ROOT / "scripts" / "blender" / "tenir.py", guardar_json(c.tmp / "tinte.json", lote), log_nombre=f"tinte_{c.nombre}")

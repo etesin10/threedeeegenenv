@@ -50,6 +50,8 @@ for t in json.loads(Path(sys.argv[sys.argv.index("--") + 1]).read_text(encoding=
             mx = px[:, :3].max(1)                          # cromados, blancos y grises conservan su neutralidad
             w = np.clip(((mx - px[:, :3].min(1)) / np.maximum(mx, .02) - .10) / .20, 0, 1)[:, None]
             lum = float(np.exp(np.log(f).mean()))
+            if not t.get("neutros"):                       # en madera o tela el claro de la veta tambien se tine
+                w = np.ones_like(w)
             px[:, :3] = srgb(lin(px[:, :3]) * (lum + w * (f - lum)))   # los pixeles de un PNG/JPG sRGB llegan codificados
             im.pixels.foreach_set(px.ravel())
             im.update()

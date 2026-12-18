@@ -217,6 +217,9 @@ def objetos(c: Ctx, solo: set[str] | None = None) -> dict:
     res, fallidos = {}, []
     # 1) plantillas, planos y telas: segundos
     lote, pend = [], []
+    comun = mt.color_comun(img, [o for o in e["objetos"] if o["tipo"].startswith("armario")])
+    if comun:
+        e["colores"]["armario"] = comun
     if not solo:
         _madera_de_foto(c, e, img)
     for a, insts in grupos.items():
@@ -427,7 +430,7 @@ def _suelo(c: Ctx, e, img, desc, color, d: Path) -> dict:
         final = d / "T_suelo_BaseColor.jpg"
         final.unlink(missing_ok=True)
         mt.tenir(tex, color, final)
-        return {**base, "color": color, "tex": {"base": str(final)}, "escala_m": lado * (1 - .18), "rug": .42, "origen": "foto + FLUX"}
+        return {**base, "color": color, "tex": {"base": str(final)}, "escala_m": lado * (1 - .18), "rug": .55, "origen": "foto + FLUX"}
     except Exception as ex:
         c.log(f"    suelo: {type(ex).__name__}: {str(ex)[:150]}; uso {base.get('origen', 'color liso')}")
         return base

@@ -230,6 +230,7 @@ def area(nombre, pos, rot, tam, vatios, color):
     C_LUZ.objects.link(o)
     o.visible_camera = False
     o.visible_glossy = False
+    o.visible_transmission = False                      # si no, se ve como un panel blanco a traves del cristal
     return o
 
 
@@ -244,6 +245,9 @@ area("relleno_techo", (cx, cy, TECHO - .03), (0, 0, 0), ((x1 - x0) * .6, (y1 - y
 t = Vector(E["camara"][i][3] for i in range(3))
 fw = -Vector(E["camara"][i][2] for i in range(3))
 r = area("relleno_camara", t - fw * .15 + Vector((0, 0, .55)), fw.to_track_quat("-Z", "Y").to_euler(), (1.2, .8), 9 * luz.get("camara", 1.0), col)
+lado = E["ventanas"][0]["pared"] if E["ventanas"] else "izquierda"   # rebote suave desde el lado contrario a la ventana
+px_, hx = (x0 + .1, 1) if lado == "derecha" else (x1 - .1, -1)
+area("relleno_lateral", (px_, cy, 1.5), Vector((hx, .25, -.05)).to_track_quat("-Z", "Z").to_euler(), ((y1 - y0) * .5, 1.6), 14 * luz.get("lateral", 1.0), col)
 for i, v in enumerate(E["ventanas"]):
     M = local_pared(v["pared"])
     c = M @ Vector(((v["a"] + v["b"]) / 2, G + .30, (v["z0"] + v["z1"]) / 2))
@@ -280,7 +284,7 @@ elif MODO == "luces":
             b.inputs["Emission Strength"].default_value = 0
     mundo = w.node_tree.nodes["Background"].inputs[1]
     fuerza, capas = mundo.default_value, {}
-    for g, prefijos in (("interior", ("relleno_techo",)), ("camara", ("relleno_camara",)), ("ventana", ("ventana",)), ("sol", ("sol",))):
+    for g, prefijos in (("interior", ("relleno_techo",)), ("camara", ("relleno_camara",)), ("lateral", ("relleno_lateral",)), ("ventana", ("ventana",)), ("sol", ("sol",))):
         for o in C_LUZ.objects:
             o.hide_render = not o.name.startswith(prefijos)
         mundo.default_value = fuerza if g == "interior" else 0
