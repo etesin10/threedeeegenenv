@@ -318,7 +318,7 @@ def test_hoja_de_revision_empareja_recorte_y_referencia(tmp_path):
     for a, col in (("a_recorte", "red"), ("a_r", "blue")):
         Image.new("RGB", (50, 80), col).save(tmp_path / f"{a}.png")
     visto = {}
-    def preguntar(rol, prompt, imgs):
+    def preguntar(rol, prompt, imgs, **k):
         visto["im"] = Image.open(imgs[0]).convert("RGB")
         return {"malas": [{"numero": 1, "problema": "color", "ajuste": "brown body."}, {"numero": 9}]}
     t = {"asset": "a", "desc": "x", "ref": str(tmp_path / "a_r.png")}

@@ -170,7 +170,7 @@ def _revisar_hoja(ctx, tareas, carpeta) -> list[dict]:
         dib.text((x + 8, y + 4), str(i + 1), fill="red", font_size=36)
     p = carpeta / "hoja_referencias.png"
     hoja.save(p)
-    r = ctx.cerebro.preguntar("revisor", PROMPT_HOJA.format(n=n, lista="\n".join(f"{i + 1}: {t['desc']}" for i, t in enumerate(tareas))), [p])
+    r = ctx.cerebro.preguntar("revisor", PROMPT_HOJA.format(n=n, lista="\n".join(f"{i + 1}: {t['desc']}" for i, t in enumerate(tareas))), [p], max_tokens=5000, intentos=1)   # si divaga, valen las reglas
     malas = []
     for m in (r or {}).get("malas") or []:
         try:

@@ -206,10 +206,10 @@ class Cerebro:
             self.log("  [LLM] aviso: respuesta cortada por longitud")
         return eleccion["message"].get("content") or ""
 
-    def _intentar(self, rol, sistema, prompt, imagenes, max_tokens, extraer):
+    def _intentar(self, rol, sistema, prompt, imagenes, max_tokens, extraer, intentos=2):
         if not self.disponible:
             return None
-        for n in range(2):
+        for n in range(intentos):
             t0 = time.time()
             try:
                 res = extraer(self._texto(rol, sistema, prompt, imagenes or [], max_tokens))
@@ -221,9 +221,9 @@ class Cerebro:
         self.log("  [LLM] sigo con reglas fijas")
         return None
 
-    def preguntar(self, rol: str, prompt: str, imagenes: list[Path] | None = None, max_tokens=12000) -> dict | None:
+    def preguntar(self, rol: str, prompt: str, imagenes: list[Path] | None = None, max_tokens=12000, intentos=2) -> dict | None:
         """JSON del modelo, o None (sin LLM o fallo) => quien llama usa reglas."""
-        return self._intentar(rol, SISTEMA, prompt, imagenes, max_tokens, extraer_json)
+        return self._intentar(rol, SISTEMA, prompt, imagenes, max_tokens, extraer_json, intentos)
 
     def programar(self, prompt: str, imagenes: list[Path] | None = None, max_tokens=12000) -> str | None:
         return self._intentar("modelador_codigo", SISTEMA_CODIGO, prompt, imagenes, max_tokens, extraer_codigo)
