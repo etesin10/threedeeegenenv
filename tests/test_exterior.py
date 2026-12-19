@@ -128,3 +128,9 @@ def test_vocabulario_tiene_los_campos_del_catalogo():
     v = X.vocabulario()
     assert len({o["consulta"] for o in v}) == len(v)
     assert set(analisis._entrada(None, "x", "y", {})) <= set(v[0]) | {"max"}
+
+
+def test_rehacer_no_genera_un_coche_por_color():
+    e = {"objetos": [{"asset": "coche_suv_rojo", "asset_base": "coche_suv"}, {"asset": "coche_suv_gris", "asset_base": "coche_suv"}, {"asset": "roca_a"}]}
+    assert escena._sin_pintar(e, {"coche_suv_rojo"}) >= {"coche_suv"}
+    assert [o["asset"] for o in e["objetos"]] == ["coche_suv", "coche_suv", "roca_a"]

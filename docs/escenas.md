@@ -125,7 +125,7 @@ No crea luces: ilumina el nivel a tu gusto.
 - Interiores: hace falta ver suelo y al menos una pared. Exteriores: suelo y algo de cielo; probado con una sola foto.
 - En exteriores, los coches son 2 o 3 modelos repetidos con distinto color, no cada coche de la foto. Lo que está tras el edificio no existe.
 - Los tamaños salen de una estimación: cuenta con un margen de algunos centímetros.
-- El vidrio de TRELLIS.2 sale opaco. Los jarrones se rehacen en vidrio; vasos, botellas y lunas de los coches siguen opacos.
+- El vidrio de TRELLIS.2 sale opaco. Los jarrones se rehacen en vidrio (sin LLM, si no tienen color propio se supone que son de vidrio); vasos, botellas y lunas de los coches siguen opacos.
 - El vidrio transparente se ve en Blender y en el GLB. El FBX no guarda esa propiedad: en Unreal hay que asignar un material de vidrio.
 - Las plantillas imitan el tipo de mueble, no cada detalle del original.
 - Varias vistas no se fusionan en 3D.

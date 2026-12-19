@@ -266,8 +266,12 @@ def _concretar(c: Ctx, dets: list[dict], objs: list[dict]) -> None:
         for d in vision.segmentar(c.comfy, c.cfg, c.referencia, [(s, 3) for s in subs], c.tmp / "mascaras" / "sub", umbral=.4):
             x = geo.cargar_mascara(d["mascara"])
             dentro = .8 * x.sum() if o["tipo"] == "florero" else .6 * (m | x).sum()   # el jarron es solo una parte del florero
-            if (m & x).sum() > dentro and d["puntuacion"] > mejor[0]:
-                mejor = (d["puntuacion"], d["etiqueta"])
+            p = d["puntuacion"]
+            if "glass" in d["etiqueta"] and x.any():   # SAM casi empata entre materiales: sin color propio, lo normal es vidrio
+                px = c.img()[x].astype(float)
+                p += .03 * float(np.median((px.max(1) - px.min(1)) / np.maximum(px.max(1), 1)) < .30)
+            if (m & x).sum() > dentro and p > mejor[0]:
+                mejor = (p, d["etiqueta"])
         if mejor[1]:
             o["descripcion"] = f"{mejor[1]} with flowers" if o["tipo"] == "florero" else f"small {mejor[1]} {o['consulta']}"
             c.log(f"  {o['id']}: parece {mejor[1]} ({mejor[0]:.2f})")
@@ -280,10 +284,21 @@ def maqueta(c: Ctx) -> dict:
     return {"archivo": "maqueta_vs_referencia.png"}
 
 
+def _sin_pintar(e: dict, solo: set[str] | None = None) -> set[str] | None:
+    """Al rehacer, los coches vuelven a su modelo comun: si no, se generaria uno por cada color."""
+    for o in e["objetos"]:
+        if o.get("asset_base"):
+            if solo and o["asset"] in solo:
+                solo = solo | {o["asset_base"]}
+            o["asset"] = o.pop("asset_base")
+    return solo
+
+
 def objetos(c: Ctx, solo: set[str] | None = None) -> dict:
     """Un modelo por tipo (o por instancia si son unicos); los repetidos se instancian."""
     e, img = c.escena, c.img()
     H, W = img.shape[:2]
+    solo = _sin_pintar(e, solo)
     grupos: dict[str, list[dict]] = {}
     for o in e["objetos"]:
         grupos.setdefault(o["asset"], []).append(o)
