@@ -281,6 +281,7 @@ def hacer_mosaico(img: Image.Image, mezcla=.18) -> Image.Image:
 # ------------------------------------------------------------------ materiales por plantilla
 CROMO = {"color": [.82, .82, .83], "metal": 1.0, "rug": .14}
 NEGRO = {"color": [.045, .042, .04], "rug": .32}
+LOMOS = ([.48, .13, .11], [.12, .20, .32], [.08, .08, .09], [.85, .80, .68], [.20, .34, .24], [.78, .58, .20])   # libros
 BRONCE = {"color": [.20, .15, .11], "metal": .9, "rug": .42}
 METALICO = ("chrome", "metal", "steel", "cromo", "dinette", "acero")
 
@@ -300,7 +301,7 @@ def para_objeto(o: dict, img: np.ndarray, bib: Biblioteca, destino: Path, colore
         mat = {"cuerpo": mad, "frente": {**mad, "girar": not mad.get("girar", False)}, "marco": mad, "tirador": BRONCE,
                "zocalo": NEGRO, "encimera": {"color": colores_escena.get("encimera", [.62, .42, .32]), "rug": .38}, "metal": CROMO}
         if pl == "estanteria" and any(x in desc for x in ("book", "libro")) and "empty" not in desc:
-            mat |= {f"libro{i}": {"color": x, "rug": .7} for i, x in enumerate(colores_dominantes(img, m, 6))}
+            mat |= {f"libro{i}": {"color": x, "rug": .7} for i, x in enumerate(LOMOS)}
             return mat, {"libros": True}
         return mat, {}
     if pl == "mesa":

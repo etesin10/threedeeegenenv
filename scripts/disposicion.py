@@ -212,6 +212,10 @@ def _libre(d, m, c) -> dict | None:
     if o["tipo"] == "planta" and lo[2] > .45:      # en un alfeizar o una repisa, no en el suelo
         z0, alto = float(lo[2]), float(max(hi[2] - lo[2], .08))
         tip, extra = tip * min(1.0, alto / tip[2]), {"apoyo": "sobre"}
+    if o["tipo"] == "planta":                      # cada planta tiene su copa: el ancho sale de la silueta
+        b = d["bbox"]
+        if not any(_borde(b, c["W"], c["H"]).values()):
+            tip[:2] = np.clip(alto * (b[2] - b[0]) / max(b[3] - b[1], 1), .05, 2.0)
     cen = (lo + hi) / 2                            # solo se ve la cara cercana: empujar el centro hacia atras
     v = cen[:2] - np.array(c["marco"]["t"])[:2]
     falta = max(0.0, min(tip[0], tip[1]) - float(np.min((hi - lo)[:2])))
