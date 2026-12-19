@@ -66,7 +66,8 @@ def construir(e):
             k = [sum(k) / 3] * 3
         for v in o.data.vertices:
             v.co = ((v.co.x - (lo[0] + hi[0]) / 2) * k[0], (v.co.y - (lo[1] + hi[1]) / 2) * k[1], (v.co.z - lo[2]) * k[2])
-    util.suavizar(o)
+    if not any(x.get("follaje") for x in [o]):               # las hojas sueltas no llevan normales ponderadas
+        util.suavizar(o)
     glb, fbx = dst / f"SM_{nombre}.glb", dst / f"SM_{nombre}.fbx"
     util.exportar([o], glb, fbx)
     o.data.calc_loop_triangles()

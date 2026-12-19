@@ -45,7 +45,7 @@ def material(nombre, s):
     b.inputs["Roughness"].default_value = s.get("rug", .5)
     if s.get("transmision"):
         b.inputs["Transmission Weight"].default_value = s["transmision"]
-        b.inputs["IOR"].default_value = 1.1
+        b.inputs["IOR"].default_value = s.get("ior", 1.1)
     if s.get("emision"):
         b.inputs["Emission Strength"].default_value = s["emision"]
     tex = s.get("tex") or {}

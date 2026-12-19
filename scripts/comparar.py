@@ -45,6 +45,11 @@ def medir(ref: Path, render: Path, ids_png: Path, ids: dict, e: dict) -> dict:
         grupos[n] = grupos.get(n, np.zeros(I.shape, bool)) | (I == int(i))
     por = {o["instancia"]: o for o in e["objetos"]}
     col, solape = {}, {}
+    tapado = None
+    if e.get("exterior"):                              # fachadas y suelos se comparan solo donde la foto no tiene nada delante
+        tapado = np.zeros(I.shape, bool)
+        for f in {o["mascara"] for o in e["objetos"]}:
+            tapado |= np.asarray(Image.open(f).convert("L").resize((R.shape[1], R.shape[0]))) > 127
     for n, m in grupos.items():
         z = m
         if n in por:
@@ -52,6 +57,8 @@ def medir(ref: Path, render: Path, ids_png: Path, ids: dict, e: dict) -> dict:
             u = (m | mf).sum()
             solape[n] = round(float((m & mf).sum() / u), 3) if u else 0.0
             z = m & mf
+        elif tapado is not None:
+            z = m & ~tapado
         z = geo.erosionar(z, 1) if z.any() else z
         if n in por and por[n].get("ruta_real") == "trellis":   # el tinte no toca cromados ni blancos: que no cuenten
             s = z & (_sat(F) > .25) & (_sat(R) > .25)
@@ -150,12 +157,13 @@ def corregir(c, e: dict, r: dict, primera: bool) -> bool:
             k = n[6:]
             m = e["materiales_arq"].get(k)
             if k.startswith("exterior") and m:          # lo que brilla fuera: se ajusta la emision, sin compensar la exposicion
-                m["emision"] = float(np.clip(m.get("emision", 1) * np.exp(np.clip(1.5 * (q.mean() + .2 * g), -1, .5)), .05, 6))
-            elif k != "vidrio":
+                q = np.log(np.clip(v["foto"], 2e-3, .55) / np.maximum(v["render"], 2e-3)) - g   # por debajo del blanco, o se pierde el paisaje
+                m["emision"] = float(np.clip(m.get("emision", 1) * np.exp(np.clip(q.mean() + .2 * g, -1, .5)), .05, 6))
+            elif k not in ("vidrio", "interior_ed"):
                 f = _factor(q)
                 if np.abs(f - 1).max() >= .03:
                     _escalar(c, m, f, c.salida / "objetos" / "arquitectura" / "texturas")
-        elif n in por and v["px"] >= 60:
+        elif n in por and v["px"] >= 60 and por[n].get("clase") != "coche":   # la pintura de los coches ya es la de la foto
             o = por[n]                                  # los muebles de un mismo juego comparten correccion
             clave = "armario" if o["tipo"].startswith("armario") else o["tipo"] if o["ruta_real"] != "trellis" else o["asset"]
             grupos.setdefault(clave, []).append((o["asset"], v))

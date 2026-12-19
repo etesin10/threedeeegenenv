@@ -27,6 +27,13 @@ FAMILIAS = {
     "alfombra": (["dirty_carpet", "fabric_pattern_05"], 1.5, .95, 0, False),
     "hormigon": (["concrete_floor_worn_001", "rough_concrete"], 2.0, .8, 0, False),
     "ladrillo": (["red_brick_03", "brick_wall_04"], 2.0, .85, 0, False),
+    "asfalto": (["clean_asphalt", "asphalt_04"], 3.0, .92, 0, False),
+    "cesped": (["leafy_grass", "sparse_grass"], 1.6, .95, 0, False),
+    "tierra": (["brown_mud_03", "farm_soil"], 1.8, .95, 0, False),
+    "acera": (["concrete_floor_worn_001", "rough_concrete"], 2.0, .85, 0, False),
+    "grava": (["gravel_concrete_03"], 1.5, .95, 0, False),
+    "roca": (["rock_boulder_dry", "rock_face_03"], 1.2, .9, 0, False),
+    "tablas": (["weathered_brown_planks", "brown_planks_03"], 1.8, .8, 0, False),
 }
 PALABRAS = [("madera_suelo", ("wood floor", "parquet", "laminate floor", "hardwood", "plank")), ("vinilo", ("vinyl", "linoleum", "vinilo", "linoleo")),
             ("baldosa", ("tile", "ceramic", "baldosa", "azulejo")), ("alfombra", ("carpet", "moqueta")), ("hormigon", ("concrete", "cement", "hormigon")),
@@ -198,6 +205,28 @@ class Biblioteca:
                 self.sin_red = True
             return None
 
+    def cielo(self, pid="kloofendal_48d_partly_cloudy_puresky", res="2k") -> str | None:
+        """HDRI CC0 de Poly Haven, con la misma cache y el mismo cupo que las texturas."""
+        f = self.dir / pid / "ph_cielo.hdr"
+        if f.exists():
+            return str(f)
+        if self.sin_red or self._mb() > self.cfg.get("limite_total_mb", 200) - 15:
+            return None
+        try:
+            a = requests.get(f"{API}/files/{pid}", headers=CAB, timeout=20).json()["hdri"][res]["hdr"]
+            r = requests.get(a["url"], headers=CAB, timeout=120)
+            r.raise_for_status()
+            if hashlib.md5(r.content).hexdigest() != a["md5"]:
+                raise ValueError("descarga corrupta")
+            f.parent.mkdir(exist_ok=True)
+            f.write_bytes(r.content)
+            guardar_json(f.parent / "indice.json", {"id": pid, "licencia": "CC0", "origen": f"https://polyhaven.com/a/{pid}", "mapas": {"cielo": f.name}})
+            self.log(f"  materiales: cielo {pid} (Poly Haven, CC0)")
+            return str(f)
+        except Exception as e:
+            self.log(f"  materiales: sin cielo {pid} ({type(e).__name__}); uso un azul liso")
+            return None
+
     def familia(self, nombre: str, color: list[float], destino: Path, fuerza=.9) -> dict:
         """Especificacion de material de una familia, con la textura tenida al color dado."""
         ids, esc, rug, metal, girar = FAMILIAS[nombre]
@@ -288,6 +317,9 @@ METALICO = ("chrome", "metal", "steel", "cromo", "dinette", "acero")
 
 def para_objeto(o: dict, img: np.ndarray, bib: Biblioteca, destino: Path, colores_escena: dict) -> tuple[dict, dict]:
     """(materiales por hueco, params extra) de un objeto de plantilla."""
+    if o.get("clase"):
+        import exterior
+        return exterior.materiales_objeto(o, img, bib, destino)
     m = geo.cargar_mascara(o["mascara"])
     c = color_mascara(img, m)
     if o["tipo"].startswith("armario"):                # mismo juego, mismo color: las diferencias de la foto son luz

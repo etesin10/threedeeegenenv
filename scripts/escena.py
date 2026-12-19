@@ -15,6 +15,7 @@ import argparse
 import copy
 import datetime as dt
 import json
+import re
 import shutil
 import sys
 import time
@@ -31,6 +32,7 @@ import analisis  # noqa: E402
 import comparar  # noqa: E402
 import comun  # noqa: E402
 import disposicion  # noqa: E402
+import exterior  # noqa: E402
 import geometria as geo  # noqa: E402
 import materiales as mt  # noqa: E402
 import objetos as ob  # noqa: E402
@@ -124,9 +126,11 @@ def preparar(c: Ctx) -> dict:
         import workflows
         desc = textos[0].read_text(encoding="utf-8", errors="ignore").strip()
         r = c.cerebro.preguntar("analista_vision", "Convierte esta descripcion de un escenario en un prompt en ingles para un generador de imagenes: "
-                                "foto realista del espacio completo a la altura de los ojos, gran angular moderado, suelo y dos paredes visibles, objetos bien "
+                                "foto realista del espacio completo a la altura de los ojos, gran angular moderado, suelo visible (y dos paredes si es un interior), objetos bien "
                                 f"separados, luz natural. Maximo 90 palabras.\nDescripcion: {desc}\nResponde: {{\"prompt\": \"...\"}}")
-        prompt = (r or {}).get("prompt") or f"Photorealistic wide interior photo at eye level, floor and two walls visible, objects clearly separated: {desc}"
+        prompt = (r or {}).get("prompt") or (f"Photorealistic wide outdoor photo at eye level, ground and sky visible, objects clearly separated: {desc}"
+                                             if exterior.PALABRAS_EXT.search(desc) else
+                                             f"Photorealistic wide interior photo at eye level, floor and two walls visible, objects clearly separated: {desc}")
         c.usar_comfy()
         out = c.comfy.run(workflows.flux_reference(c.cfg_p3d, prompt, c.cfg["agente"]["semilla"], f"escenas3d/{c.nombre}_esc"), 600)
         g = c.comfy.collect(out, (".png",))
@@ -147,16 +151,68 @@ def analizar(c: Ctx) -> dict:
     ent = leer_json(c.tmp / "entrada.json")
     vistas = [c.referencia] + [Path(p) for p in ent["imagenes"][1:]]
     r = analisis.analizar(c.cerebro, vistas, c.entrada, c.log, ent["origen"] == "texto")
+    _lugar(c, r)
     guardar_json(c.tmp / "analisis.json", r)
     c.log(f"  {len(r['objetos'])} tipos de objeto a buscar (fuente: {r['fuente']})")
     return {"fuente": r["fuente"], "tipos": [o["id"] for o in r["objetos"]] if r["fuente"] != "vocabulario" else len(r["objetos"])}
+
+
+CONOCIDO = ("tree", "pine", "fir", "spruce", "bush", "shrub", "plant", "flower", "grass", "lawn", "lavender", "hedge", "car", "suv", "truck", "pickup", "vehicle", "van",
+            "sedan", "building", "house", "roof", "window", "door", "facade", "wall", "siding", "cladding", "sky", "cloud", "road", "street", "asphalt", "parking", "sidewalk", "curb",
+            "path", "walkway", "paver", "stone", "rock", "boulder", "soil", "mulch", "dirt", "ground", "gravel", "sign", "person", "people", "balcony", "hose", "marking", "line", "post")
+
+
+def _lugar(c: Ctx, r: dict) -> None:
+    """Interior o exterior: lo dice el LLM; sin el, el cielo que ve SAM 3. En exteriores se busca un vocabulario propio."""
+    if r["lugar"].startswith(("int", "ext")):
+        r["exterior"] = r["lugar"].startswith("ext")
+    else:
+        c.usar_comfy()
+        W, H = Image.open(c.referencia).size
+        r["exterior"] = exterior.es_exterior(vision.segmentar(c.comfy, c.cfg, c.referencia, [("sky", 1)], c.tmp / "cielo", umbral=.5), H, W)
+    if not r["exterior"]:
+        return
+    extra = []
+    for o in r.get("lista_llm", []):                   # del LLM interesa lo que el vocabulario no conoce
+        q = o["consulta"].lower().strip()[:40]
+        if q and not any(p in f"{q} {o['nombre'].lower()}" for p in CONOCIDO) and len(extra) < 3:
+            extra.append({**analisis._entrada(None, o["nombre"], q, o), "max": 4, "clase": "extra", "modelo": None, "ventaja": 0, "ruta": "trellis"})
+    r["objetos"] = exterior.vocabulario() + extra
+    c.log("  es un exterior" + (f"; ademas busco {', '.join(x['consulta'] for x in extra)}" if extra else ""))
+
+
+def _medir_exterior(c: Ctx, an: dict) -> dict:
+    masc = c.tmp / "mascaras"
+    if masc.exists():
+        shutil.rmtree(masc)
+    dets = vision.segmentar(c.comfy, c.cfg, c.referencia, [(o["consulta"], o["max"]) for o in an["objetos"]], masc, umbral=.4)
+    P = np.load(vision.mapa_puntos(c.comfy, c.cfg, c.referencia, c.tmp / "puntos.npz"))["puntos"]
+    c.comfy.free_memory()
+    dets = exterior.repartir(dets, an["objetos"])
+    img = c.img()
+    e = exterior.construir(P, vision.focal_px(P), dets, c.cfg, img, c.log)
+    e["camara"], e["nombre"], e["render"] = geo.matriz_camara_blender(e["marco"]), c.nombre, c.cfg["render"]
+    cielo = np.zeros(img.shape[:2], bool)
+    for d in dets:
+        if d["obj"]["tipo"] == "cielo":
+            cielo |= geo.cargar_mascara(d["mascara"])
+    Image.fromarray((cielo * 255).astype(np.uint8)).save(c.tmp / "cielo.png")
+    e["colores"], e["descripciones"] = dict(e["exterior"]["terreno"]["colores"]), {}
+    c.guardar(e)
+    x = e["exterior"]
+    c.log(f"  {len(e['objetos'])} instancias, {len({o['asset'] for o in e['objetos']})} modelos distintos, {len(x['edificios'])} edificio(s), "
+          f"{sum(len(b['huecos']) for b in x['edificios'])} huecos, {len(x['losas'])} losas")
+    return {"instancias": len(e["objetos"]), "exterior": True, "altura_camara_m": round(e["marco"]["t"][2], 2), "edificios": len(x["edificios"])}
 
 
 def medir(c: Ctx) -> dict:
     """SAM 3 + MoGe-2 -> habitacion, camara y cajas a escala real."""
     an = leer_json(c.tmp / "analisis.json")
     c.usar_comfy()
-    (c.tmp / "madera_foto.json").unlink(missing_ok=True)
+    if an.get("exterior"):
+        return _medir_exterior(c, an)
+    for f in [c.tmp / "madera_foto.json", *c.tmp.glob("vista*.png")]:
+        f.unlink(missing_ok=True)
     masc = c.tmp / "mascaras"
     if masc.exists():
         shutil.rmtree(masc)
@@ -209,10 +265,11 @@ def _concretar(c: Ctx, dets: list[dict], objs: list[dict]) -> None:
         mejor = (.5, None)
         for d in vision.segmentar(c.comfy, c.cfg, c.referencia, [(s, 3) for s in subs], c.tmp / "mascaras" / "sub", umbral=.4):
             x = geo.cargar_mascara(d["mascara"])
-            if (m & x).sum() > .6 * (m | x).sum() and d["puntuacion"] > mejor[0]:
+            dentro = .8 * x.sum() if o["tipo"] == "florero" else .6 * (m | x).sum()   # el jarron es solo una parte del florero
+            if (m & x).sum() > dentro and d["puntuacion"] > mejor[0]:
                 mejor = (d["puntuacion"], d["etiqueta"])
         if mejor[1]:
-            o["descripcion"] = f"small {mejor[1]} {o['consulta']}"
+            o["descripcion"] = f"{mejor[1]} with flowers" if o["tipo"] == "florero" else f"small {mejor[1]} {o['consulta']}"
             c.log(f"  {o['id']}: parece {mejor[1]} ({mejor[0]:.2f})")
 
 
@@ -231,7 +288,7 @@ def objetos(c: Ctx, solo: set[str] | None = None) -> dict:
     for o in e["objetos"]:
         grupos.setdefault(o["asset"], []).append(o)
     if not solo:                                       # rehacer la etapa parte de lo medido, no de los ajustes de la vez anterior
-        e["luz"] = {}
+        e["luz"] = {"color_ventana": [1, .96, .90]} if e.get("exterior") else {}
         for o in e["objetos"]:
             o.pop("tinte", None)
             o.update(o.setdefault("medido", {k: copy.deepcopy(o[k]) for k in ("pos", "giro", "medidas")}) | {"escala": 1.0})
@@ -242,7 +299,7 @@ def objetos(c: Ctx, solo: set[str] | None = None) -> dict:
     comun = mt.color_comun(img, [o for o in e["objetos"] if o["tipo"].startswith("armario")])
     if comun:
         e["colores"]["armario"] = comun
-    if not solo:
+    if not solo and not e.get("exterior"):
         _madera_de_foto(c, e, img)
     for a, insts in grupos.items():
         if solo and a not in solo:
@@ -251,6 +308,7 @@ def objetos(c: Ctx, solo: set[str] | None = None) -> dict:
         if o["ruta"] in ("plantilla", "plano", "tela"):
             lote.append(ob.especificacion(c, o, img, e, dirobj / a, c.bib, e["colores"]))
             lote[-1]["insts"] = a
+            lote[-1]["render"] = not e.get("exterior")
         else:
             pend.append((a, insts, o))
     if lote:
@@ -263,6 +321,8 @@ def objetos(c: Ctx, solo: set[str] | None = None) -> dict:
                 c.log(f"    {a}: la plantilla fallo; plan B TRELLIS")
                 pend.append((a, grupos[a], ob.mejor_instancia(grupos[a], W, H)))
         c.log(f"  {len(res)} modelos por plantilla")
+    if e.get("exterior"):
+        exterior.escalar_instancias(e, {s["insts"]: s["medidas"] for s in lote})
     fuente = (leer_json(c.tmp / "analisis.json", {}) or {}).get("fuente")
     # 2) codigo del LLM (antes de ceder la memoria a ComfyUI)
     tareas = []
@@ -272,6 +332,8 @@ def objetos(c: Ctx, solo: set[str] | None = None) -> dict:
              "vecinos": [x["mascara"] for x in e["objetos"] if x is not o and x["apoyo"] == "sobre"]}
         if fuente == "llm" and o["tipo"] and o.get("consulta") and o["ruta"] == "trellis" and not o.get("descripcion_corregida"):
             t["desc"] = ob.breve(o["consulta"], o["descripcion"])
+        if o.get("clase") == "coche":                  # un solo modelo en plata por tipo de coche; el color se pone luego
+            t["prompt"] = PROMPT_COCHE.format(tipo={"coche_suv": "compact SUV", "coche_pickup": "crew cab pickup truck"}.get(a, "four-door sedan car"))
         usr = next((p for p in (c.entrada / "objetos").glob("*") if p.suffix.lower() in IMG_EXT and slug(p.stem) in (a, slug(o["tipo"]))), None)
         if usr:
             t["ref_usuario"] = str(usr)
@@ -312,8 +374,86 @@ def objetos(c: Ctx, solo: set[str] | None = None) -> dict:
             o.update(glb=r["glb"], fbx=r["fbx"], ruta_real=r["ruta_real"], triangulos=r["stats"].get("triangulos"))
         if r["ruta_real"] == "trellis":
             ob.ajustar_instancias(grupos[a], r["glb"], e, prof, c.log)
+    if e.get("exterior"):
+        _pintar_coches(c, e)
+    else:
+        _pulir(c, e, img, {a for a, r in res.items() if r["ruta_real"] == "trellis"})
     c.guardar(e)
     return {"modelos": {a: {"ruta": r["ruta_real"], "triangulos": r["stats"].get("triangulos")} for a, r in res.items()}, "fallidos": fallidos}
+
+
+PROMPT_COCHE = ("Product photo of one single modern {tipo}, the same car model as in the input image if recognizable, complete vehicle fully visible from front bumper "
+                "to rear bumper with all its wheels, body painted plain light silver white, dark tinted windows, black tires, no license plate text, no logos, "
+                "front three-quarter view from slightly above, centered, plain pure white background, soft even studio lighting, no shadows, nothing else in the image.")
+
+
+CROMADOS = ("silla", "taburete", "mesa", "nevera", "tostadora")
+LATON = re.compile(r"\b(brass|gold\w*|copper|bronze)\b", re.I)
+
+
+def _pulir(c: Ctx, e: dict, img, nuevos: set[str]) -> None:
+    """Lo que TRELLIS no da: vidrio transparente, cromo neutro y lamparas encendidas."""
+    lote = []
+    for a in sorted(nuevos):
+        insts = [o for o in e["objetos"] if o["asset"] == a]
+        o, ops = insts[0], []
+        desc = (o.get("descripcion_corregida") or o.get("descripcion") or "").lower()
+        if o["tipo"] in CROMADOS and not LATON.search(desc):
+            ops.append("metal")
+        if o["tipo"] == "florero" and re.search(r"\b(glass|crystal|clear|transparent)\b", desc):
+            ops.append("jarron")
+        if o["tipo"].startswith("lampara"):
+            for x in insts:
+                x.pop("luz", None)
+                l = _encendida(img, x)
+                if l:
+                    x["luz"] = l
+            if any(x.get("luz") for x in insts):
+                ops.append("pantalla")
+        shutil.rmtree(Path(o["glb"]).parent / "original", ignore_errors=True)   # el modelo acaba de copiarse: ese es el original
+        if ops:
+            lote.append({"glb": o["glb"], "fbx": o["fbx"], "nombre": a, "ops": ops})
+    if not lote:
+        return
+    try:
+        blender(c.cfg, ROOT / "scripts" / "blender" / "pulir.py", guardar_json(c.tmp / "pulir.json", lote), log_nombre=f"pulir_{c.nombre}")
+        c.log("  retoques: " + ", ".join(f"{t['nombre']} ({'+'.join(t['ops'])})" for t in lote))
+    except BlenderError as ex:
+        c.log(f"    retoques: {str(ex)[:200]}; sigo con los modelos como estaban")
+
+
+def _encendida(img, o: dict) -> dict | None:
+    """Una lampara esta encendida si su pantalla es de lo mas claro de la foto."""
+    m = geo.erosionar(geo.cargar_mascara(o["mascara"]), 1)
+    ys = np.where(m)[0]
+    if len(ys) < 60:
+        return None
+    sup = m.copy()
+    if o["tipo"] != "lampara_techo":
+        sup[int(np.percentile(ys, 45)):] = False
+    p = img[sup].astype(float) / 255
+    lum = float(np.percentile(p.mean(1), 70))
+    if lum < max(.72, float(np.percentile(img.mean(2) / 255, 88))):
+        return None
+    c = mt.a_lineal(np.median(p, 0))
+    calido = np.array([1, .72, .42])                   # la pantalla sale casi quemada en la foto: se tira hacia bombilla
+    return {"z": .3 if o["tipo"] == "lampara_techo" else .74, "color": (.5 * c / c.max() + .5 * calido).round(3).tolist(),
+            "vatios": round(30 * float(np.clip(max(o["medidas"][:2]) / .35, .4, 2)), 1)}
+
+
+def _pintar_coches(c: Ctx, e: dict) -> None:
+    """Un GLB por color de carroceria, a partir del modelo en plata."""
+    lote, dirobj = {}, c.salida / "objetos"
+    for o in e["objetos"]:
+        if o.get("clase") != "coche" or not o.get("glb") or o["ruta_real"] != "trellis":
+            continue
+        base = o.setdefault("asset_base", o["asset"])
+        a = f"{base}_{o['pintura']}"
+        lote.setdefault(a, {"glb": str(dirobj / base / f"SM_{base}.glb"), "nombre": a, "salida": str(dirobj / a), "color": exterior.PINTURAS[o["pintura"]]})
+        o.update(asset=a, glb=str(dirobj / a / f"SM_{a}.glb"), fbx=str(dirobj / a / f"SM_{a}.fbx"))
+    if lote:
+        blender(c.cfg, ROOT / "scripts" / "blender" / "pintar.py", guardar_json(c.tmp / "pintura.json", list(lote.values())), log_nombre=f"pintura_{c.nombre}")
+        c.log(f"  {len(lote)} colores de coche")
 
 
 def _construir_lote(c: Ctx, lote: list[dict]):
@@ -329,6 +469,8 @@ def _construir_lote(c: Ctx, lote: list[dict]):
 def materiales(c: Ctx) -> dict:
     """Materiales de la arquitectura: suelo, paredes, zocalo, ventana y lo que se ve por ella."""
     e, img, col = c.escena, c.img(), {}
+    if e.get("exterior"):
+        return _materiales_exterior(c, e, img)
     _madera_de_foto(c, e, img)
     d = c.salida / "objetos" / "arquitectura" / "texturas"
     col, desc = e["colores"], e.get("descripciones", {})
@@ -347,14 +489,137 @@ def materiales(c: Ctx) -> dict:
     M["marco_ventana"], M["zocalo"] = mw, mw
     M["hoja_ventana"] = {"color": [.80, .76, .68], "rug": .45}
     for i, v in enumerate(e["ventanas"]):
-        M[f"exterior{i}"] = _exterior(img, v, d / f"T_exterior{i}.jpg")
+        M[f"exterior{i}"] = _vista_ventana(c, img, v, i, d / f"T_exterior{i}.jpg")
+    c._soltar_comfy()
     e["materiales_arq"] = M
     c.guardar(e)
     return {k: v.get("origen") or v.get("familia") or "color" for k, v in M.items()}
 
 
+def _materiales_exterior(c: Ctx, e: dict, img) -> dict:
+    """Terreno de Poly Haven al color de la foto; fachada con su propio revestimiento; edificios lejanos con su foto; cielo HDRI."""
+    d, x, col = c.salida / "objetos" / "arquitectura" / "texturas", e["exterior"], e["colores"]
+    shutil.rmtree(d, ignore_errors=True)
+    serie = {"asfalto": [.42, .42, .43], "cesped": [.35, .42, .18], "tierra": [.36, .30, .25], "acera": [.60, .59, .56], "grava": [.5, .48, .45]}
+    M = {n: c.bib.familia(n, col.get(n, k), d) for n, k in serie.items()}
+    M["vidrio"] = {"color": [.80, .86, .90], "rug": .03, "transmision": 1.0, "ior": 1.6}   # de dia se ve sobre todo el reflejo
+    M["interior_ed"] = {"color": [.75, .73, .70], "rug": .9, "emision": .25}
+    M["tejado"], M["fondo_ed"] = {"color": [.30, .28, .26], "rug": .8}, {"color": [.5, .5, .5], "rug": .8}
+    if x["losas"]:
+        M["losa"] = c.bib.familia("roca", np.median([l["color"] for l in x["losas"]], 0).tolist(), d)
+    hs = [h for b in x["edificios"] for h in b["huecos"]]
+    M["marco_ed"] = {"color": [.16, .15, .15], "rug": .5}
+    M["porton"] = {"color": next((h["color"] for h in hs if h["tipo"] == "porton"), [.4, .42, .45]), "rug": .5}
+    estorbos = np.zeros(img.shape[:2], bool)
+    for o in e["objetos"]:
+        estorbos |= geo.cargar_mascara(o["mascara"])
+    for b in x["edificios"]:
+        m = geo.erosionar(geo.cargar_mascara(b["mascara"]), 2) & ~estorbos
+        for h in b["huecos"]:
+            m &= ~geo.cargar_mascara(h["mascara"])
+        for k, y in enumerate(b["volumenes"]):
+            if not b["principal"]:
+                t = _foto_fachada(img, geo.cargar_mascara(b["mascara"]) & ~estorbos, e, y, (y["u0"], y["u1"], 0.0, max(p[1] for p in y["perfil"])), 1600)
+                d.mkdir(parents=True, exist_ok=True)
+                f = d / f"T_{b['id']}_{k}.jpg"
+                Image.fromarray(mt.rellenar(t, 2)).save(f, quality=92)
+                M[f"foto_{b['id']}_{k}"] = {"color": [.6, .6, .6], "tex": {"base": str(f)}, "rug": .7}
+                continue
+            for i, s in enumerate(y.get("segmentos", [])):
+                M[f"fachada_{k}_{i}"] = _revestimiento(c, img, m, e, y, s, d, f"fachada_{k}_{i}")
+    ruta = c.bib.cielo()
+    if ruta:
+        shutil.copy2(ruta, c.salida / "cielo.hdr")
+        x["hdri"] = {"ruta": ruta}
+    c._soltar_comfy()
+    e["materiales_arq"] = M
+    c.guardar(e)
+    return {k: v.get("origen") or v.get("familia") or "color" for k, v in M.items()}
+
+
+def _foto_fachada(img, m, e, y, rect, lado_px=1024) -> np.ndarray:
+    """Rectangulo (u0, u1, z0, z1) de una fachada, leido de la foto sin perspectiva. RGBA: alfa 0 donde algo la tapa."""
+    u0, u1, z0, z1 = rect
+    p = (lambda u, z: [u, y["plano"], z]) if y["cara"] == "frente" else (lambda u, z: [y["plano"], u, z])
+    k = lado_px / max(u1 - u0, z1 - z0)
+    return geo.rectificar(img, np.array([p(u0, z1), p(u1, z1), p(u1, z0), p(u0, z0)]), e["marco"], e["f"],
+                          (max(16, int((u1 - u0) * k)), max(16, int((z1 - z0) * k))), m)
+
+
+def _revestimiento(c: Ctx, img, m, e, y, s, d: Path, nombre: str) -> dict:
+    """Trozo limpio de la fachada -> textura repetible con FLUX. Si algo falla, tablas de Poly Haven al mismo color."""
+    pf, mejor = np.array(y["perfil"]), None
+    for lado in (4.0, 3.0, 2.2, 1.5):
+        for u in np.arange(s["u0"], s["u1"] - lado + .01, lado / 4):
+            for z in np.arange(max(.4, y["z0"] or 0), np.interp(u + lado / 2, pf[:, 0], pf[:, 1]) - lado - .3, lado / 4):
+                a = (_foto_fachada(img, m, e, y, (u, u + lado, z, z + lado), 40)[..., 3] > 127).mean()
+                nota = a ** 6 * lado ** .6
+                if mejor is None or nota > mejor[0]:
+                    mejor = (nota, u, z, lado, a)
+    base = c.bib.familia("tablas", s["color"], d)
+    if not mejor or mejor[4] < .5:
+        return base
+    _, u, z, lado, _ = mejor
+    try:
+        t = _foto_fachada(img, m, e, y, (u, u + lado, z, z + lado))
+        tex = _textura_flux(c, mt.rellenar(t), t[..., 3] > 127,
+                            "Seamless tileable flat texture scan of this exact building wall cladding, same material, same board direction and width, same colors and "
+                            "weathering, sharp high resolution detail, orthographic front view, uniform diffuse lighting, no windows, no doors, no plants, no shadows.", nombre)
+        d.mkdir(parents=True, exist_ok=True)
+        tex = mt.aplanar(tex)
+        crudo = c.tmp / f"{nombre}_tex.png"
+        tex.save(crudo)
+        f = mt.tenir(crudo, s["color"], d / f"T_{nombre}.jpg")
+        c.log(f"    {nombre}: revestimiento sacado de la foto ({lado:.1f} m)")
+        return {"color": s["color"], "tex": {"base": str(f)}, "escala_m": lado * .82, "rug": .85, "origen": "foto + FLUX"}
+    except Exception as ex:
+        c.log(f"    {nombre}: {type(ex).__name__}: {str(ex)[:150]}; uso {base.get('origen', 'color liso')}")
+        return base
+
+
+def _igualar_cielo(c: Ctx, e: dict, r: dict) -> None:
+    """Brillo y tono del cielo visible, aparte de la luz que da."""
+    f, g = r["foto"], r["render"]
+    m = np.asarray(Image.open(c.tmp / "cielo.png").resize((f.shape[1], f.shape[0]))) > 127
+    m &= comparar.leer_ids(c.tmp / "ids.png", (f.shape[1], f.shape[0])) == 0
+    if m.sum() < 300:
+        return
+    q = np.log(np.maximum(mt.a_lineal(f[m]).mean(0), 2e-3) / np.maximum(mt.a_lineal(g[m]).mean(0), 2e-3))
+    L = e["luz"]
+    L["cielo_visible"] = float(np.clip(L.get("cielo_visible", 1.0) * np.exp(.8 * q.mean()), .05, 20))
+    t = np.array(L.get("tono_cielo", [1, 1, 1])) * np.exp(.5 * (q - q.mean()))
+    L["tono_cielo"] = np.clip(t, .6, 1.5).tolist()
+
+
 def _de_familia(c, fam, color, d):
     return c.bib.familia(fam if fam in mt.FAMILIAS else "yeso", color, d)
+
+
+def _vista_ventana(c: Ctx, img, v, i: int, dst: Path) -> dict:
+    """FLUX completa lo que hay fuera a partir de lo que se ve por el cristal. Si falla, la zona clara desenfocada."""
+    base = _exterior(img, v, dst)
+    f = c.tmp / f"vista{i}.png"
+    try:
+        if not f.exists():
+            import workflows
+            x0, y0, x1, y1 = v["bbox"]
+            crudo = c.tmp / f"vista{i}_parche.png"
+            Image.fromarray(img).crop((x0, y0, x1, y1)).resize((768, int(768 * np.clip((y1 - y0) / max(x1 - x0, 1), .5, 2)) // 16 * 16), Image.LANCZOS).save(crudo)
+            c.usar_comfy()
+            out = c.comfy.run(workflows.flux_reference(c.cfg_p3d, "Photo of only the outdoor scenery that is visible through this window, same place, same season, same light and "
+                                                       "colors, trees and garden slightly out of focus, natural contrast, correctly exposed, the camera is outside: no window, "
+                                                       "no frame, no glass, no curtains, no indoor objects, no people.",
+                                                       c.cfg["agente"]["semilla"], f"escenas3d/{c.nombre}_vista{i}", c.comfy.upload_image(crudo)), 600)
+            g = c.comfy.collect(out, (".png",))
+            if not g:
+                raise RuntimeError("FLUX no devolvio imagen")
+            shutil.copy2(g[-1], f)
+            c.log(f"  ventana {i + 1}: vista exterior completada con FLUX")
+        from PIL import ImageFilter
+        Image.open(f).convert("RGB").resize((1024, 1024), Image.LANCZOS).filter(ImageFilter.GaussianBlur(2)).save(dst, quality=93)
+    except Exception as ex:
+        c.log(f"    vista de la ventana: {type(ex).__name__}: {str(ex)[:150]}; uso la de la foto desenfocada")
+    return base
 
 
 def _exterior(img, v, dst: Path) -> dict:
@@ -495,6 +760,8 @@ def ensamblar(c: Ctx) -> dict:
         r = comparar.medir(c.referencia, c.tmp / "control.png", c.tmp / "ids.png", leer_json(c.tmp / "ids.json"), e)
         medidas.append(r["error_color"])
         c.log(f"  igualar luz y color, pasada {n + 1}: error {r['error_color']:.3f}")
+        if e.get("exterior"):
+            _igualar_cielo(c, e, r)
         if n == PASADAS_COLOR - 1 or (n > 2 and medidas[-2] - medidas[-1] < .002):
             break
         if n == 0:
@@ -569,6 +836,21 @@ def exportar(c: Ctx) -> dict:
     return {"archivos": sorted(p.name for p in c.salida.iterdir() if p.is_file())}
 
 
+def luces_unreal(e: dict) -> list[dict]:
+    """El sol de los exteriores y las lamparas encendidas, en unidades de Unreal (lux y candelas aproximadas)."""
+    r = []
+    x = e.get("exterior")
+    if x:
+        r.append({"tipo": "sol", "rotacion": {"pitch": -float(x.get("sol_altura", 48)), "yaw": round(-(float(x.get("sol_azimut", -130)) + 180), 1), "roll": 0.0},
+                  "color": (e.get("luz") or {}).get("color_ventana", [1, .96, .9]), "intensidad": 10.0})
+    for o in e["objetos"]:
+        if o.get("luz"):
+            p = o["pos"]
+            r.append({"tipo": "lampara", "posicion": [round(p[0] * 100, 1), round(-p[1] * 100, 1), round((p[2] + o["medidas"][2] * o["luz"]["z"]) * 100, 1)],
+                      "color": o["luz"]["color"], "intensidad": round(o["luz"]["vatios"] * 8, 1)})
+    return r
+
+
 def layout_unreal(e: dict, raiz: Path) -> dict:
     """Transformaciones en cm y grados para Unreal (Z arriba, mano izquierda: se invierte Y y el giro)."""
     def rel(p):
@@ -583,8 +865,9 @@ def layout_unreal(e: dict, raiz: Path) -> dict:
             "habitacion": {k: round(v * 100 * (-1 if k[0] == "y" else 1), 1) for k, v in e["limites"].items()} | {"techo": e["techo"] * 100},
             "objetos": hab + [{"nombre": o["instancia"], "asset": f"SM_{o['asset']}", "tipo": o["tipo"], "fbx": rel(o.get("fbx")), "glb": rel(o.get("glb")),
                          "posicion": [round(o["pos"][0] * 100, 2), round(-o["pos"][1] * 100, 2), round(o["pos"][2] * 100, 2)],
-                         "rotacion": {"pitch": 0.0, "yaw": round(float(-np.degrees(o["giro"])), 2), "roll": 0.0}, "escala": round(o.get("escala", 1.0), 4),
+                         "rotacion": {"pitch": 0.0, "yaw": round(float(-np.degrees(o["giro"])), 2), "roll": 0.0}, "escala": [round(x, 4) for x in o["escala3"]] if o.get("escala3") else round(o.get("escala", 1.0), 4),
                          "medidas_cm": [round(x * 100, 1) for x in o["medidas"]]} for o in e["objetos"]],
+            "exterior": bool(e.get("exterior")), "luces": luces_unreal(e),
             "camara": {"posicion": [round(cam[0, 3] * 100, 2), round(-cam[1, 3] * 100, 2), round(cam[2, 3] * 100, 2)],
                        "rotacion": {"pitch": round(float(np.degrees(np.arcsin(frente[2]))), 2),
                                     "yaw": round(float(np.degrees(np.arctan2(-frente[1], frente[0]))), 2), "roll": 0.0},

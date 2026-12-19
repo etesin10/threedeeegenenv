@@ -1,0 +1,655 @@
+"""Escenas de exterior: de mascaras + mapa de puntos a terreno, edificios, vegetacion, coches y cielo. Sin LLM.
+
+Mismo marco que los interiores (Z arriba, suelo en z=0, +Y hacia el fondo, metros) y el mismo `escena.json`, con
+"exterior": {terreno, edificios, losas, cielo}. Lo que se repite (plantas, rocas, coches) son instancias de pocos modelos.
+"""
+from __future__ import annotations
+
+import re
+
+import numpy as np
+from scipy import ndimage
+
+import geometria as geo
+import materiales as mt
+from comun import slug
+from disposicion import _borde, rayo_plano
+
+# tipo: (consulta para SAM 3, maximo, clase, modelo, medidas tipicas cm, ventaja al repartir pixeles)
+VOCABULARIO = {
+    "cielo": ("sky", 1, "zona", None, None, 0), "asfalto": ("asphalt parking lot", 2, "zona", None, None, 0), "calle": ("road", 2, "zona", None, None, 0),
+    "cesped": ("grass", 4, "zona", None, None, 0), "tierra": ("soil", 4, "zona", None, None, 0), "acera": ("sidewalk", 2, "zona", None, None, 0),
+    "bordillo": ("curb", 4, "zona", None, None, 0), "sendero": ("stone path", 2, "zona", None, None, 0), "grava": ("gravel", 2, "zona", None, None, 0),
+    "edificio": ("building", 6, "edificio", None, None, 0), "ventana": ("window", 30, "hueco", None, None, 0),
+    "porton": ("garage door", 4, "hueco", None, None, .1), "puerta": ("door", 4, "hueco", None, None, 0),
+    "coche": ("car", 24, "coche", "turismo", [182, 455, 146], 0), "suv": ("suv", 12, "coche", "suv", [188, 465, 170], 0),
+    "pickup": ("pickup truck", 4, "coche", "pickup", [200, 560, 185], .1),
+    "conifera": ("conifer tree", 8, "planta", "conifera", [350, 350, 800], .15), "arbol": ("tree", 12, "planta", "arbol", [400, 400, 600], 0),
+    "arbusto": ("bush", 40, "planta", "arbusto", [90, 90, 70], 0), "arbusto_flor": ("flowering shrub", 20, "planta", "arbusto", [70, 70, 50], .08),
+    "lavanda": ("lavender", 12, "planta", "mata", [110, 100, 70], .12), "mata": ("ornamental grass", 20, "planta", "mata", [60, 60, 40], .05),
+    "seto": ("hedge", 8, "planta", "arbusto", [200, 90, 90], -.05),
+    "roca": ("boulder", 40, "roca", "roca", [70, 50, 45], 0), "losa": ("paving stone", 40, "losa", None, None, 0),
+    "senal": ("sign post", 6, "poste", "senal", [35, 5, 180], 0),
+}
+SUELOS = {"calle": "asfalto", "asfalto": "asfalto", "cesped": "cesped", "tierra": "tierra", "acera": "acera", "bordillo": "acera", "sendero": "tierra", "grava": "grava"}
+CLASES = ["asfalto", "cesped", "tierra", "acera", "grava"]                     # orden de los indices del mapa de terreno
+PALABRAS_EXT = re.compile(r"\b(exterior|jardin|jardín|calle|edificio|fachada|parque|bosque|aparcamiento|carretera|plaza|playa|"
+                          r"outdoor|street|building|facade|park|forest|parking|road|courtyard)\b", re.I)
+PINTURAS = {"blanco": [.80, .80, .79], "plata": [.56, .57, .58], "gris": [.28, .29, .31], "negro": [.05, .05, .055], "rojo": [.55, .05, .06],
+            "azul": [.10, .20, .42], "verde": [.10, .26, .16], "beige": [.55, .48, .38]}
+
+
+def vocabulario() -> list[dict]:
+    """Los mismos campos que la lista de interiores, para poder reutilizar la segmentacion."""
+    return [{"id": t, "nombre": t, "tipo": t, "consulta": c, "max": n, "clase": cl, "modelo": mo, "ruta": "zona", "plantilla": None,
+             "apoyo": "suelo", "medidas_cm": med or [100, 100, 100], "descripcion": c, "ventaja": v, "unico": False, "mira_a": None, "adosado": False}
+            for t, (c, n, cl, mo, med, v) in VOCABULARIO.items()]
+
+
+def es_exterior(dets_cielo: list[dict], H: int, W: int) -> bool:
+    """Cielo que toca el borde de arriba a lo ancho y ocupa una buena parte de la foto: no es una ventana."""
+    u = np.zeros((H, W), bool)
+    for d in dets_cielo:
+        if d["puntuacion"] >= .6:
+            u |= geo.cargar_mascara(d["mascara"])
+    return bool(u.mean() > .08 and u[:4].any(0).mean() > .35)
+
+
+# ------------------------------------------------------------------ reparto de detecciones
+MINIMO = {"zona": .45, "edificio": .45, "hueco": .5, "coche": .5, "planta": .5, "roca": .5, "losa": .5, "poste": .6, "extra": .6}
+GRUPO = {"coche": 0, "planta": 1, "roca": 2, "losa": 3, "hueco": 4, "edificio": 5, "poste": 6, "extra": 7}
+
+
+def repartir(dets: list[dict], objs: list[dict]) -> list[dict]:
+    """Cada region, un solo objeto: gana la mejor puntuacion (con ventaja para los nombres mas concretos)."""
+    por = {o["consulta"]: o for o in objs}
+    ds = [{**d, "obj": por[d["etiqueta"]]} for d in dets if d["etiqueta"] in por]
+    ds = [d for d in ds if d["puntuacion"] >= MINIMO[d["obj"]["clase"]]]
+    res, libres = [d for d in ds if d["obj"]["clase"] == "zona"], []
+    masc: dict[str, np.ndarray] = {}
+    for d in sorted((d for d in ds if d["obj"]["clase"] != "zona"), key=lambda d: -(d["puntuacion"] + d["obj"]["ventaja"])):
+        m = masc[d["mascara"]] = geo.cargar_mascara(d["mascara"])
+        a, g = m.sum(), GRUPO[d["obj"]["clase"]]
+        malo = False
+        for e in libres:
+            me, ge = masc[e["mascara"]], GRUPO[e["obj"]["clase"]]
+            inter = (m & me).sum()
+            if not inter:
+                continue
+            if (g == ge and inter > .5 * min(a, me.sum())) or ({g, ge} in ({1, 2}, {0, 1}, {0, 4}, {3, 4}, {2, 3}) and inter > .6 * a) \
+                    or inter > .75 * (m | me).sum() or (g == 7 and inter > .6 * a):
+                malo = True
+                break
+        if not malo:
+            libres.append(d)
+    todo = [(d, geo.cargar_mascara(d["mascara"])) for d in ds if d["obj"]["tipo"] == "suv" and d["puntuacion"] >= .55]
+    for d in libres:                                   # "car" gana siempre a "suv": si el mismo coche tambien es suv, lo es
+        if d["obj"]["tipo"] == "coche" and any((m & masc[d["mascara"]]).sum() > .7 * (m | masc[d["mascara"]]).sum() for _, m in todo):
+            d["obj"] = next(o for o in objs if o["tipo"] == "suv")
+    return res + libres
+
+
+# ------------------------------------------------------------------ construccion
+class Vista:
+    """Foto + puntos en el marco de la escena, con la altura del terreno z(y)."""
+
+    def __init__(self, P, f, marco, img):
+        self.H, self.W = P.shape[:2]
+        self.f, self.marco, self.img = f, marco, img
+        self.Q, self.N = geo.a_habitacion(P, marco), geo.normales(P) @ marco["R"].T
+        self.ok = np.isfinite(self.Q).all(2)
+        self.perfil = np.array([[0.0, 0.0], [1000.0, 0.0]])
+        self.c = dict(Q=self.Q, N=self.N, marco=marco, f=f, W=self.W, H=self.H, paredes={})
+
+    def medir_perfil(self, suelo, tope):
+        """Altura del terreno segun la distancia (la mediana por franjas, suavizada)."""
+        q = self.Q[geo.erosionar(suelo, 2) & self.ok]
+        bordes = np.concatenate([np.arange(0, 12, .8), np.arange(12, max(tope, 13), 2.5)])
+        ys, zs = [], []
+        for a, b in zip(bordes, bordes[1:]):
+            s = q[(q[:, 1] >= a) & (q[:, 1] < b), 2]
+            if len(s) > 60:
+                ys.append((a + b) / 2)
+                zs.append(float(np.median(s)))
+        if len(ys) >= 3:
+            zs = ndimage.gaussian_filter1d(np.array(zs), 1.2, mode="nearest")
+            self.perfil = np.column_stack([ys, np.where(np.abs(zs) < .05, 0, zs)])
+
+    def z(self, y):
+        return np.interp(y, self.perfil[:, 0], self.perfil[:, 1])
+
+    def al_suelo(self, u, v) -> np.ndarray:
+        """Pixeles -> puntos del terreno."""
+        b = rayo_plano(u, v, self.c, 2, 0.0)
+        t = np.asarray(self.marco["t"])
+        p = b
+        for _ in range(6):
+            z = self.z(p[..., 1])
+            p = t + (b - t) * ((z - t[2]) / -t[2])[..., None]
+        return p
+
+
+def construir(P: np.ndarray, f: float, dets: list[dict], cfg: dict, img: np.ndarray, log=print) -> dict:
+    H, W = P.shape[:2]
+
+    def union(*ts):
+        u = np.zeros((H, W), bool)
+        for d in dets:
+            if d["obj"]["tipo"] in ts:
+                u |= geo.cargar_mascara(d["mascara"])
+        return u
+    eds = sorted((d for d in dets if d["obj"]["clase"] == "edificio"), key=lambda d: -d["area"])
+    suelo = union(*SUELOS)
+    ed = geo.cargar_mascara(eds[0]["mascara"]) if eds else None
+    marco = geo.marco_habitacion(P, suelo, ed)
+    v = Vista(P, f, marco, img)
+    tope = float(np.nanpercentile(v.Q[..., 1][ed & v.ok], 5)) if ed is not None else 40.0
+    v.medir_perfil(suelo & (np.nan_to_num(v.Q[..., 1], nan=1e9) < tope + 2), tope)
+    log(f"  exterior: camara a {marco['t'][2]:.2f} m, {len(eds)} edificio(s), el mas grande a {tope:.0f} m")
+    estorbos = union(*[t for t, x in VOCABULARIO.items() if x[2] in ("coche", "planta", "roca", "poste")])
+    huecos = [d for d in dets if d["obj"]["clase"] == "hueco"]
+    edificios = [b for i, d in enumerate(eds[:6]) if (b := _edificio(d, v, huecos, estorbos, principal=i == 0, n=i))]
+    objs = _objetos(dets, v, edificios)
+    e = {"W": W, "H": H, "f": f, "marco": {"R": marco["R"].tolist(), "t": marco["t"].tolist()}, "paredes": {}, "ventanas": [],
+         "calidad_suelo": float(marco["calidad_suelo"]), "techo": 0.0, "objetos": objs}
+    ter = _terreno(dets, v, edificios)
+    L = ter["limites"]
+    e["limites"] = {"x0": L[0], "x1": L[1], "y0": L[2], "y1": L[3]}
+    e["exterior"] = {"terreno": ter, "edificios": edificios, "losas": _losas(dets, v)}
+    e["centro"] = [float(np.median([o["pos"][0] for o in objs] or [0])), min(tope * .5, 14.0), 1.5]
+    return e
+
+
+# ------------------------------------------------------------------ edificios
+EJES = {"frente": (1, -1), "mira_der": (0, 1), "mira_izq": (0, -1)}            # (eje de la normal, signo)
+
+
+def _edificio(d, v: Vista, huecos, estorbos, principal: bool, n: int) -> dict | None:
+    """Fachadas = planos verticales; cada una da un volumen con el perfil de su borde superior."""
+    m = geo.cargar_mascara(d["mascara"])
+    me = geo.erosionar(m, 2) & v.ok
+    q, nn = v.Q[me], v.N[me]
+    if len(q) < 150:
+        return None
+    vol, total = [], len(q)
+    for cara, (eje, sg) in EJES.items():
+        s = nn[:, eje] * sg > .75
+        if s.sum() < max(120, .06 * total):
+            continue
+        x = q[s][:, eje]
+        paso, sep = (.25, 1.6) if principal else (.6, 6.0)
+        h, b = np.histogram(x, np.arange(np.percentile(x, .5) - paso, np.percentile(x, 99.5) + 2 * paso, paso))
+        h = ndimage.gaussian_filter1d(h.astype(float), 1.5)
+        picos: list[float] = []
+        for i in np.argsort(-h):
+            if h[i] < .07 * h.max() and picos:
+                break
+            if all(abs(b[i] - p) > sep for p in picos):
+                picos.append(float(b[i] + paso / 2))
+        for p in picos[:5 if principal else 2]:
+            y = _volumen(v, me, cara, eje, sg, p, sep * .6, principal)
+            if y:
+                vol.append(y)
+    if principal:
+        vol = [y for y in vol if y["px"] > .012 * total]
+    vol.sort(key=lambda y: -y["px"])
+    unicos: list[dict] = []                            # el mismo muro visto como dos planos: queda el que mas se ve
+    for y in vol:
+        if not any(z["cara"] == y["cara"] and abs(z["plano"] - y["plano"]) < (2.6 if principal else 7)
+                   and min(z["u1"], y["u1"]) - max(z["u0"], y["u0"]) > .6 * (y["u1"] - y["u0"]) for z in unicos):
+            unicos.append(y)
+    vol = unicos
+    if not principal:                                  # al fondo: la cara que mas se ve y, si acaso, otra
+        vol = vol[:2]
+    if not vol:
+        return None
+    frentes = sorted((y for y in vol if y["cara"] == "frente"), key=lambda y: y["plano"])
+    for y in vol:
+        y["fondo"] = float(np.clip(.6 * (y["u1"] - y["u0"]), 5, 16))
+        if y in frentes:                               # llega hasta la fachada siguiente que lo toca por detras
+            sig = [z["plano"] for z in frentes if z["plano"] > y["plano"] + 1 and z["u0"] < y["u1"] and z["u1"] > y["u0"]]
+            y["fondo"] = float(sig[0] - y["plano"]) + .05 if sig else y["fondo"]
+            if y["plano"] > frentes[0]["plano"] and y["z_base"] > 4:   # planta retranqueada: apoya en el tejado de delante
+                y["z0"] = y["z_base"] - .6
+    res = {"id": f"edificio_{n + 1}", "principal": principal, "volumenes": vol, "huecos": [], "mascara": d["mascara"]}
+    if principal:
+        for h in huecos:
+            hm = geo.cargar_mascara(h["mascara"])
+            if (hm & ndimage.binary_dilation(m, iterations=3)).sum() < .6 * hm.sum():
+                continue
+            g = _hueco(h, hm, v, vol)
+            if g and not any(_solape(g, k) > .35 for k in res["huecos"]):
+                res["huecos"].append(g)
+        for y in vol:
+            _segmentos(y, v, m & ~estorbos, res["huecos"])
+        _igualar(res["huecos"])
+    return res
+
+
+def _pix(m, v, eje, plano):
+    """Pixeles de la mascara llevados al plano vertical: (a lo largo, z)."""
+    ys, xs = np.where(m)
+    p = rayo_plano(xs + .5, ys + .5, v.c, eje, plano)
+    return p[:, 1 - eje], p[:, 2]
+
+
+def _volumen(v, me, cara, eje, sg, plano, tol, principal):
+    s = me & (np.abs(np.nan_to_num(v.Q[..., eje], nan=1e9) - plano) < tol) & (v.N[..., eje] * sg > .5)
+    s = ndimage.binary_opening(s, iterations=1)
+    if s.sum() < 100:
+        return None
+    u, z = _pix(s, v, eje, plano)
+    u0, u1 = np.percentile(u, [.4, 99.6])
+    if u1 - u0 < 1.2:
+        return None
+    n = int(np.clip((u1 - u0) / .4, 6, 160))
+    k = np.clip(((u - u0) / (u1 - u0) * n).astype(int), 0, n - 1)
+    top = np.array([np.percentile(z[k == i], 99) if (k == i).sum() > 3 else np.nan for i in range(n)])
+    c = u0 + (np.arange(n) + .5) * (u1 - u0) / n
+    hay = np.isfinite(top)
+    # un arbol por delante corta el borde: los valles del perfil se saltan
+    env = ndimage.maximum_filter1d(np.where(hay, top, -9), max(3, int(5 / ((u1 - u0) / n))))
+    hay &= np.where(hay, top, -9) > env - .7
+    if hay.sum() < 3:
+        return None
+    perfil = np.interp(c, c[hay], ndimage.median_filter(top[hay], 5, mode="nearest"))
+    pts = _simplificar(np.column_stack([np.r_[u0, c[1:-1], u1], perfil]), .15 if principal else .6)
+    return {"cara": cara, "plano": float(plano), "u0": float(u0), "u1": float(u1), "perfil": pts.tolist(), "z0": None,
+            "z_base": float(np.percentile(z, 2)), "px": int(s.sum())}
+
+
+def _simplificar(p, tol):
+    """Douglas-Peucker."""
+    if len(p) < 3:
+        return p
+    a, b = p[0], p[-1]
+    d = np.abs(p[:, 1] - np.interp(p[:, 0], [a[0], b[0]], [a[1], b[1]]))
+    i = int(d.argmax())
+    if d[i] < tol or i in (0, len(p) - 1):
+        return np.array([a, b])
+    return np.concatenate([_simplificar(p[:i + 1], tol)[:-1], _simplificar(p[i:], tol)])
+
+
+def _solape(a, b):
+    if a["vol"] != b["vol"]:
+        return 0
+    i = max(0, min(a["u1"], b["u1"]) - max(a["u0"], b["u0"])) * max(0, min(a["z1"], b["z1"]) - max(a["z0"], b["z0"]))
+    return i / min((a["u1"] - a["u0"]) * (a["z1"] - a["z0"]), (b["u1"] - b["u0"]) * (b["z1"] - b["z0"]))
+
+
+def _hueco(h, hm, v, vol):
+    """Ventana, puerta o porton: rectangulo sobre la fachada a la que pertenece."""
+    q = v.Q[geo.erosionar(hm, 1) & v.ok]
+    if len(q) < 15:
+        return None
+    cen, mejor = np.median(q, 0), None
+    for k, y in enumerate(vol):
+        eje = EJES[y["cara"]][0]
+        if y["u0"] - .5 < cen[1 - eje] < y["u1"] + .5:
+            dis = abs(cen[eje] - y["plano"])
+            if mejor is None or dis < mejor[0]:
+                mejor = (dis, k, eje)
+    if not mejor or mejor[0] > 2.5:
+        return None
+    y = vol[mejor[1]]
+    u, z = _pix(hm, v, mejor[2], y["plano"])
+    (u0, u1), (z0, z1) = np.percentile(u, [2, 98]), np.percentile(z, [2, 98])
+    techo = float(np.interp((u0 + u1) / 2, *np.array(y["perfil"]).T))
+    u0, u1, z1 = max(u0, y["u0"] + .12), min(u1, y["u1"] - .12), min(z1, techo - .25)
+    if u1 - u0 < .4 or z1 - z0 < .4:
+        return None
+    t = h["obj"]["tipo"]
+    return {"vol": mejor[1], "tipo": t, "u0": float(u0), "u1": float(u1), "z0": float(z0), "z1": float(z1),
+            "color": mt.color_mascara(v.img, hm), "mascara": h["mascara"]}
+
+
+def _igualar(hs):
+    """Las ventanas de una misma planta comparten alturas, como en un edificio de verdad."""
+    for k in {h["vol"] for h in hs}:
+        pend = [h for h in hs if h["vol"] == k and h["tipo"] == "ventana"]
+        while pend:
+            c = (pend[0]["z0"] + pend[0]["z1"]) / 2
+            fila = [h for h in pend if abs((h["z0"] + h["z1"]) / 2 - c) < .6]
+            z0, z1 = np.median([h["z0"] for h in fila]), np.median([h["z1"] for h in fila])
+            for h in fila:
+                if abs(h["z0"] - z0) < .5 and abs(h["z1"] - z1) < .5:
+                    h["z0"], h["z1"] = float(z0), float(z1)
+            pend = [h for h in pend if not any(h is x for x in fila)]
+
+
+def _segmentos(y, v, mm, huecos):
+    """Tramos de fachada con colores claramente distintos (p. ej. madera nueva y madera envejecida)."""
+    eje = EJES[y["cara"]][0]
+    s = mm & (np.abs(np.nan_to_num(v.Q[..., eje], nan=1e9) - y["plano"]) < 1.2)
+    for h in huecos:
+        s &= ~ndimage.binary_dilation(geo.cargar_mascara(h["mascara"]), iterations=3)
+    s = geo.erosionar(s, 2)
+    u, z = _pix(s, v, eje, y["plano"])
+    col = v.img[s].astype(float) / 255
+    y["segmentos"] = [{"u0": y["u0"], "u1": y["u1"], "color": np.median(col, 0).tolist() if len(col) else [.5, .45, .4]}]
+    n = int((y["u1"] - y["u0"]) / 1.0)
+    if len(col) < 300 or n < 8:
+        return
+    b = np.clip(((u - y["u0"]) / (y["u1"] - y["u0"]) * n).astype(int), 0, n - 1)
+    C = np.array([np.median(col[b == i], 0) if (b == i).sum() > 12 else [np.nan] * 3 for i in range(n)])
+    ok = np.isfinite(C[:, 0])
+    if ok.sum() < 6:
+        return
+    sat = np.interp(np.arange(n), np.where(ok)[0], (C[ok, 0] - C[ok, 2]) / np.maximum(C[ok].max(1), .05))
+    sat = ndimage.median_filter(sat, 3, mode="nearest")
+    g, i = max((abs(sat[:i].mean() - sat[i:].mean()) - .5 * (sat[:i].std() + sat[i:].std()), i) for i in range(3, n - 2))
+    if g > .10:                                        # el corte que mejor separa dos acabados
+        c = y["u0"] + i * (y["u1"] - y["u0"]) / n
+        y["segmentos"] = [{"u0": a, "u1": b_, "color": np.median(col[(u >= a) & (u < b_)], 0).tolist()} for a, b_ in ((y["u0"], c), (c, y["u1"]))]
+
+
+# ------------------------------------------------------------------ objetos sueltos
+def _objetos(dets, v: Vista, edificios) -> list[dict]:
+    objs = []
+    muros = [y for b in edificios for y in b["volumenes"] if b["principal"] and y["cara"] == "frente"]
+    for d in dets:
+        o = d["obj"]
+        fn = {"coche": _coche, "planta": _planta, "roca": _roca, "poste": _poste, "extra": _extra}.get(o["clase"])
+        if not fn:
+            continue
+        m = geo.cargar_mascara(d["mascara"])
+        q = v.Q[geo.erosionar(m, 2) & v.ok]
+        if len(q) < 12:
+            continue
+        x0, y0, x1, y1 = d["bbox"]
+        yc = float(np.percentile(q[:, 1], 30))
+        pie = v.al_suelo([(x0 + x1) / 2], [y1 - .5])[0]
+        if o["clase"] != "coche" and 0 < pie[1] and abs(pie[1] - yc) < .3 * yc + .4:
+            yc = float(pie[1])                         # se ve donde toca el suelo: manda ese pixel
+        p = rayo_plano([x0, x1, (x0 + x1) / 2, (x0 + x1) / 2], [(y0 + y1) / 2, (y0 + y1) / 2, y0, y1], v.c, 1, yc)
+        ancho, alto = float(p[1, 0] - p[0, 0]), float(p[2, 2] - v.z(yc))
+        base = {"tipo": o["tipo"], "objeto": o["id"], "ruta": "plantilla", "plantilla": o["modelo"], "apoyo": "suelo", "mascara": d["mascara"],
+                "bbox": d["bbox"], "puntuacion": d["puntuacion"], "area": d["area"], "unico": False, "mira_a": None, "descripcion": o["descripcion"],
+                "consulta": o["consulta"], "clase": o["clase"], "giro": 0.0}
+        for r in fn(base, o, v, m, q, yc, p, ancho, alto, mt.color_mascara(v.img, m)):
+            r["pos"][2] = float(v.z(r["pos"][1]))
+            if o["clase"] != "coche" or not any(y["plano"] - .3 < r["pos"][1] < y["plano"] + y["fondo"] and y["u0"] - 1 < r["pos"][0] < y["u1"] + 1 for y in muros):
+                objs.append(r)
+    _modelos(objs)
+    n: dict[str, int] = {}
+    for o in objs:
+        n[o["asset"]] = n.get(o["asset"], 0) + 1
+        o["instancia"] = f"{o['asset']}_{n[o['asset']]}"
+    return objs
+
+
+def _planta(base, o, v, m, q, yc, p, ancho, alto, col):
+    if alto < .12 or ancho < .1:
+        return []
+    t, b = o["tipo"], _borde(base["bbox"], v.W, v.H)
+    alto = max(alto, .15)
+    if t in ("conifera", "arbol"):
+        if b["izq"] or b["der"]:
+            ancho = max(ancho, .55 * alto)
+        cx = float((p[0, 0] + p[1, 0]) / 2)
+        if t == "arbol":                               # el tronco dice donde esta, no la copa
+            ys, xs = np.where(m)
+            bajo = ys > ys.max() - .1 * (ys.max() - ys.min())
+            cx = float(rayo_plano([np.median(xs[bajo])], [ys.max()], v.c, 1, yc)[0, 0])
+        w = min(ancho, alto)
+        return [{**base, "pos": [cx, yc + .12 * w, 0.0], "medidas": [w, w, alto * (1.1 if b["arr"] else 1)], "color": col,
+                 "cobertura": float(m.sum() / max(m.any(1).sum() * m.any(0).sum(), 1))}]
+    if t == "arbusto" and _hoja_fina(v.img, m):        # hojas largas y de pie (lavanda sin flor, agapantos...)
+        t, base = "mata_fina", {**base, "tipo": "mata_fina", "plantilla": "mata"}
+    # masas alargadas: varias plantas iguales en fila, con fondo
+    prof = float(np.clip(np.percentile(q[:, 1], 92) - yc, .3 * min(ancho, alto), 1.4 * ancho))
+    lado = float(np.clip(1.5 * alto, .25, 1.6))
+    nx, ny = max(1, round(ancho / lado)), int(np.clip(round(prof / (lado * .9)), 1, 4))
+    w = ancho / nx * (1.25 if nx > 1 else 1.0)
+    rng = np.random.default_rng(int(base["bbox"][0]))
+    xs = np.linspace(p[0, 0] + w / 2, p[1, 0] - w / 2, nx) if nx > 1 else [(p[0, 0] + p[1, 0]) / 2]
+    res = []
+    for j in range(ny):
+        for x in xs:
+            y = yc + lado * .45 + j * lado * .85
+            uu, vv = geo.proyectar(np.array([[x, y, v.z(y) + alto * .5]]), v.marco, v.f, v.W, v.H)[0, :2]
+            uu, vv = int(np.clip(uu, 0, v.W - 1)), int(np.clip(vv, 0, v.H - 1))
+            if nx * ny > 1 and not m[max(0, vv - 6):vv + 7, max(0, uu - 6):uu + 7].any():
+                continue                               # aqui la foto no ensena planta
+            h = alto
+            if nx > 1 and m[:, uu].any():              # altura local: borde superior de la mascara en esa columna
+                h = float(np.clip(rayo_plano([uu], [np.argmax(m[:, uu])], v.c, 1, y)[0, 2] - v.z(y), .45 * alto, 1.15 * alto))
+            k = float(rng.uniform(.92, 1.08))
+            res.append({**base, "pos": [float(x), float(y), 0.0], "medidas": [w * k, (max(w, .8 * lado) if nx * ny > 1 else min(w, 1.3 * lado)) * k, h],
+                        "giro": float(rng.uniform(0, 6.28)) if t != "seto" else 0.0, "color": col})
+    return res
+
+
+def _hoja_fina(img, m) -> bool:
+    """Las hojas verticales dan mas contraste a lo ancho que a lo alto."""
+    e = geo.erosionar(m, 3)
+    if e.sum() < 900:
+        return False
+    g = img.astype(float).mean(2)
+    return bool(np.abs(ndimage.sobel(g, 1))[e].mean() > .94 * np.abs(ndimage.sobel(g, 0))[e].mean())
+
+
+def _roca(base, o, v, m, q, yc, p, ancho, alto, col):
+    if ancho < .15:
+        return []
+    return [{**base, "pos": [float((p[0, 0] + p[1, 0]) / 2), yc + .3 * ancho, 0.0],
+             "medidas": [ancho * 1.04, float(np.clip(.75 * ancho, .2, 1.2)), float(np.clip(alto, .12, 1.4))], "color": col}]
+
+
+def _poste(base, o, v, m, q, yc, p, ancho, alto, col):
+    if not .8 < alto < 5:
+        return []
+    y0, y1 = base["bbox"][1], base["bbox"][3]
+    placa = m[y0:y0 + max(2, (y1 - y0) // 4)]
+    ancho = float(np.percentile(placa.sum(1), 80) / v.f * yc)
+    return [{**base, "pos": [float((p[0, 0] + p[1, 0]) / 2), yc, 0.0], "medidas": [float(np.clip(ancho, .2, .8)), .05, alto], "color": col}]
+
+
+def _extra(base, o, v, m, q, yc, p, ancho, alto, col):
+    """Lo que el LLM vio y el vocabulario no conoce."""
+    if ancho < .1 or alto < .1:
+        return []
+    return [{**base, "ruta": "trellis", "plantilla": None, "pos": [float((p[0, 0] + p[1, 0]) / 2), yc + .3 * ancho, 0.0],
+             "medidas": [ancho, min(ancho, 2.0), alto], "color": col}]
+
+
+def _coche(base, o, v, m, q, yc, p, ancho, alto, col):
+    cen = np.median(q, 0)[:2]
+    x0, y0, x1, y1 = base["bbox"]
+    d = v.f * o["medidas_cm"][2] / 100 / max(y1 - y0, 1)
+    if d > 1.8 * cen[1]:                               # visto entre ramas: la profundidad es la del arbol, manda el tamano
+        cen = rayo_plano([(x0 + x1) / 2], [(y0 + y1) / 2], v.c, 1, float(d))[0, :2]
+    r = cen - np.asarray(v.marco["t"])[:2]
+    cen = cen + r / max(np.linalg.norm(r), 1e-6) * .9   # solo se ve la cara cercana
+    return [{**base, "ruta": "trellis", "plantilla": None, "pos": [float(cen[0]), float(cen[1]), 0.0],
+             "medidas": [x / 100 for x in o["medidas_cm"]], "pintura": color_coche(v.img, m)}]
+
+
+def color_coche(img, m) -> str:
+    """Color de la carroceria, sin ruedas ni cristales."""
+    me = geo.erosionar(m, 2)
+    ys = np.where(me)[0]
+    p = img[me].astype(float)[ys < np.percentile(ys, 78)] / 255
+    rojo = (p[:, 0] > 1.5 * p[:, 1]) & (p[:, 0] > 1.5 * p[:, 2]) & (p[:, 0] > .3)
+    if rojo.mean() > .28:
+        return "rojo"
+    l = p.max(1)
+    c = np.median(p[l >= np.percentile(l, 50)], 0)
+    if (c.max() - c.min()) / max(c.max(), .02) > .38:
+        return ("verde", "azul")[int(c.argmax() == 2)] if c.argmax() else "beige"
+    v = c.mean()
+    return "blanco" if v > .72 else "plata" if v > .50 else "gris" if v > .27 else "negro"
+
+
+def _modelos(objs):
+    """Pocos modelos para muchas instancias: por tipo y por color dominante."""
+    from scipy.cluster.vq import kmeans2
+    grupos: dict[str, list[dict]] = {}
+    for o in objs:
+        if o["clase"] == "planta":
+            grupos.setdefault(o["tipo"] + ("_bajo" if o["plantilla"] == "arbol" and o["medidas"][2] < 3 else ""), []).append(o)
+        elif o["clase"] == "roca":
+            i = int(o["bbox"][0] * 7 + o["bbox"][1]) % 4
+            o["asset"], o["params"] = f"roca_{'abcd'[i]}", {"semilla": i + 1}
+        elif o["clase"] == "coche":
+            o["asset"] = f"coche_{VOCABULARIO[o['tipo']][3]}"
+        else:
+            o["asset"] = slug(o["objeto"])
+    for g, xs in grupos.items():
+        C = np.array([o["color"] for o in xs])
+        if xs[0]["plantilla"] == "conifera":           # cada ejemplar a la vista, con su silueta
+            k = min(len(xs), 2)
+            et = np.arange(len(xs)) % k
+        else:
+            k = 1 if len(xs) < 4 or C.std(0).max() < .035 else 3 if len(xs) > 14 and C.std(0).max() > .07 else 2
+            et = kmeans2(C, k, minit="++", seed=0)[1] if k > 1 else np.zeros(len(xs), int)
+        for o, i in zip(xs, et):
+            o["asset"], o["params"] = slug(g) + (f"_{i + 1}" if k > 1 else ""), {"semilla": int(i) + 1}
+
+
+def _losas(dets, v: Vista) -> list[dict]:
+    """Cada losa del sendero, con su contorno real sobre el terreno."""
+    res = []
+    for d in dets:
+        if d["obj"]["clase"] != "losa":
+            continue
+        m = geo.cargar_mascara(d["mascara"])
+        c = _contorno(m)
+        if len(c) < 4:
+            continue
+        p = v.al_suelo(c[:, 0], c[:, 1])[:, :2]
+        a = abs(float(np.dot(p[:, 0], np.roll(p[:, 1], 1)) - np.dot(p[:, 1], np.roll(p[:, 0], 1)))) / 2
+        cen = p.mean(0)
+        z = float(v.z(cen[1]))
+        if not .02 < a < 4 or np.ptp(p, 0).max() > 3 or abs(float(np.nanpercentile(v.Q[..., 2][m], 85)) - z) > .17:
+            continue
+        res.append({"contorno": (cen + (p - cen) * .97).tolist(), "z": z, "mascara": d["mascara"], "color": mt.color_mascara(v.img, m)})
+    return res
+
+
+def _contorno(m, n=14) -> np.ndarray:
+    """Contorno convexo de la mascara, con pocos vertices."""
+    from scipy.spatial import ConvexHull
+    ys, xs = np.where(m)
+    P = np.column_stack([xs + .5, ys + .5])
+    if len(P) < 20 or np.ptp(P, 0).min() < 2:
+        return P[:0]
+    h = P[ConvexHull(P).vertices]
+    while len(h) > n:                                  # quitar el vertice que menos area aporta
+        a, b = np.roll(h, 1, 0) - h, np.roll(h, -1, 0) - h
+        h = np.delete(h, int(np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]).argmin()), 0)
+    return h
+
+
+# ------------------------------------------------------------------ terreno
+def _ejes(a, b, fino, centro, crece=.045):
+    """Cortes de una malla fina junto al centro y mas gruesa al alejarse."""
+    r, l = [centro], [centro]
+    while r[-1] < b:
+        r.append(r[-1] + fino + crece * max(0, r[-1] - centro - 4))
+    while l[-1] > a:
+        l.append(l[-1] - fino - crece * max(0, centro - l[-1] - 4))
+    return np.array(l[:0:-1] + r)
+
+
+def _terreno(dets, v: Vista, edificios) -> dict:
+    """Malla del suelo con una clase (asfalto, cesped, tierra...) por celda, leida de la foto."""
+    H, W = v.H, v.W
+    mapa = np.full((H, W), -1)
+    for d in sorted((d for d in dets if d["obj"]["tipo"] in SUELOS),
+                    key=lambda d: d["puntuacion"] + (.3 if d["obj"]["tipo"] in ("bordillo", "acera", "sendero") else 0)):
+        mapa[geo.cargar_mascara(d["mascara"])] = CLASES.index(SUELOS[d["obj"]["tipo"]])
+    bases = np.full((H, W), -1)                        # bajo una planta hay tierra; bajo un coche, asfalto
+    for d in dets:
+        if d["obj"]["clase"] in ("planta", "roca", "coche") and d["obj"]["tipo"] not in ("arbol",):
+            m = geo.cargar_mascara(d["mascara"])
+            y0, y1 = d["bbox"][1], d["bbox"][3]
+            m[:int(y1 - max(3, .25 * (y1 - y0)))] = False
+            bases[m] = CLASES.index("asfalto" if d["obj"]["clase"] == "coche" else "tierra")
+    cota = np.where(v.ok, v.Q[..., 2] - v.z(np.nan_to_num(v.Q[..., 1])), 9)
+    mapa[(cota > .5) | (cota < -.8)] = -1              # lo que sobresale no es suelo
+    mapa = np.where(mapa < 0, bases, mapa)
+    if (mapa >= 0).sum() < 200:
+        mapa[-H // 5:] = 0
+    _, (iy, ix) = ndimage.distance_transform_edt(mapa < 0, sampling=(1.0, .35), return_indices=True)   # lo tapado se parece a lo que tiene a los lados
+    lleno = mapa[iy, ix]
+    vols = [y for b in edificios for y in b["volumenes"]]
+    lejos = max([y["plano"] + y["fondo"] for y in vols if y["cara"] == "frente"] + [45.0])
+    lado = max([abs(y["plano"]) + 8 if y["cara"] != "frente" else max(abs(y["u0"]), abs(y["u1"])) for y in vols] + [30.0])
+    X, Y = _ejes(-lado - 25, lado + 25, .05, 0.0), _ejes(-6.0, lejos + 40, .04, 2.5, .03)
+    G = np.stack(np.meshgrid((X[1:] + X[:-1]) / 2, (Y[1:] + Y[:-1]) / 2, indexing="ij"), -1)
+    # los lados y lo que queda bajo la camara copian el borde de la foto
+    lim = .98 * (W / 2) / v.f
+    yy = np.maximum(G[..., 1], 1.02 * v.al_suelo([W / 2], [H - 1])[0][1])
+    xx = np.clip(G[..., 0], -lim * yy, lim * yy)
+    uvz = geo.proyectar(np.stack([xx, yy, v.z(yy)], -1).reshape(-1, 3), v.marco, v.f, W, H)
+    uu, vv = np.clip(uvz[:, 0].astype(int), 0, W - 1), np.clip(uvz[:, 1].astype(int), 0, H - 1)
+    C = lleno[vv, uu].reshape(G.shape[:2])
+    # lo que queda detras de algo no se ve: se completa en planta con lo conocido a la misma distancia
+    tapa = np.where(mapa[vv, uu] >= 0, np.inf, np.nan_to_num(v.Q[vv, uu, 1], nan=np.inf)).reshape(C.shape)
+    oculto = (yy > tapa + 1.2) | ((bases[vv, uu].reshape(C.shape) >= 0) & (yy > np.nan_to_num(v.Q[vv, uu, 1], nan=np.inf).reshape(C.shape) + 2.5))
+    if oculto.any() and not oculto.all():
+        _, (ix_, iy_) = ndimage.distance_transform_edt(oculto, sampling=(.3, 1.0), return_indices=True)
+        C = C[ix_, iy_]
+    C = np.stack([ndimage.uniform_filter((C == i).astype(float), 5) for i in range(len(CLASES))]).argmax(0)   # bordes sin dientes
+    alza = (C == CLASES.index("acera")) * np.where(G[..., 1] < 8, .11, .03)
+    colores = {}
+    for i, n in enumerate(CLASES):
+        s = (mapa == i) & (cota < .3)
+        if s.sum() > 150:
+            colores[n] = mt.color_mascara(v.img, s, (25, 75))
+    return {"x": X.round(3).tolist(), "y": Y.round(3).tolist(), "clase": C.astype(int).tolist(), "perfil": v.perfil.tolist(), "alza": alza.round(3).tolist(),
+            "clases": CLASES, "colores": colores, "limites": [float(X[0]), float(X[-1]), float(Y[0]), float(Y[-1])]}
+
+
+# ------------------------------------------------------------------ materiales
+def materiales_objeto(o: dict, img, bib, destino) -> tuple[dict, dict]:
+    """Huecos de material de plantas, rocas y postes a partir del color de la foto."""
+    p = img[geo.erosionar(geo.cargar_mascara(o["mascara"]), 1)].astype(float) / 255
+    par = dict(o.get("params") or {})
+    if o["clase"] == "roca":
+        return {"cuerpo": bib.familia("roca", o["color"], destino)}, par
+    if o["clase"] == "poste":
+        return {"metal": {"color": [.5, .5, .5], "metal": .8, "rug": .5}, "cuerpo": {"color": o["color"], "rug": .6}}, par
+    if o["plantilla"] in ("arbol", "conifera"):        # entre las hojas se cuela el cielo: azul o casi blanco
+        s = (p[:, 2] < .88 * p.max(1)) | (p.mean(1) < .35)
+        p = p[s] if s.sum() > 60 else p
+    lum = p.mean(1)
+    flor = np.zeros(len(p), bool)
+    if o["tipo"] in ("arbusto_flor", "arbusto", "seto", "lavanda"):     # rojos, rosas y morados que no son hoja
+        r, g, b = p.T
+        flor = (np.maximum(r, b) > 1.18 * g) & (p.max(1) - p.min(1) > (.12 if o["tipo"] != "lavanda" else .04)) & (lum > np.percentile(lum, 30))
+    hojas = p[~flor] if (~flor).sum() > 40 else p
+    lh = hojas.mean(1)
+    tonos = [hojas[(lh >= a) & (lh <= b)].mean(0) for a, b in (np.percentile(lh, q) for q in ((20, 45), (45, 75), (75, 97)))]
+    # la foto ya trae la sombra entre hojas: se sube un poco para que la luz de la escena no la ponga dos veces
+    aclarar = lambda c, k: mt.a_srgb(mt.a_lineal(c) * k).tolist()
+    mats = {f"hoja{i}": {"color": aclarar(t, 1.5), "rug": .62} for i, t in enumerate(tonos)}
+    mats["interior"] = {"color": (tonos[0] * .45).tolist(), "rug": .95}
+    mats["corteza"] = {"color": [.30, .26, .22], "rug": .9}
+    if flor.mean() > .06:
+        f = p[flor]
+        s = f.max(1) - f.min(1)
+        mats["flor"] = {"color": aclarar(f[s >= np.percentile(s, 40)].mean(0), 1.4), "rug": .6}
+        par["flor"] = float(np.clip(flor.mean() * 1.3, .1, .95))
+    if o["tipo"] == "mata_fina":
+        par.update(espigas=True, flor=0, hojas=2600)
+    if o["tipo"] == "lavanda":
+        par["espigas"] = True
+        par.setdefault("flor", .3)
+        mats.setdefault("flor", {"color": [.44, .38, .50], "rug": .7})
+    if o["tipo"] == "seto":
+        par["cuadrado"] = 4.0
+    if o["plantilla"] == "arbusto":
+        par["hoja"] = float(np.clip(.06 * o["medidas"][2] ** .5, .03, .09))
+    if o["plantilla"] == "arbol":
+        par["densidad"] = float(np.clip(1.6 * o.get("cobertura", .5) - .45, .1, 1))
+    return mats, par
+
+
+def escalar_instancias(e: dict, modelos: dict[str, list[float]]) -> None:
+    """Plantas y rocas repetidas: el modelo se hizo a las medidas de una; las demas se estiran hasta las suyas."""
+    for o in e["objetos"]:
+        b = modelos.get(o["asset"])
+        if b and o["ruta"] == "plantilla":
+            o["escala3"] = [float(np.clip(x / max(y, 1e-3), .2, 5)) for x, y in zip(o["medidas"], b)]

@@ -59,29 +59,7 @@ def arq(o, nombre, hueco):
 # ------------------------------------------------------------------ habitacion
 L, TECHO, G = E["limites"], E["techo"], .12
 x0, x1, y0, y1 = L["x0"], L["x1"], L["y0"], L["y1"]
-arq(pl.caja(x0 - G, x1 + G, y0 - G, y1 + G, -.1, 0, "a", 0), "suelo", "suelo")
-arq(pl.caja(x0 - G, x1 + G, y0 - G, y1 + G, TECHO, TECHO + .1, "a", 0), "techo", "techo")
-
-
-def pared(nombre, k):
-    """Pared en coordenadas (a lo largo, z), partida alrededor de sus ventanas."""
-    largo = (x0, x1) if k in ("fondo", "frente") else (y0 - G, y1 + G)
-    def tramo(a, b, z0, z1, i):
-        if b - a < .002 or z1 - z0 < .002:
-            return
-        c = {"fondo": (a, b, y1, y1 + G), "frente": (a, b, y0 - G, y0), "izquierda": (x0 - G, x0, a, b), "derecha": (x1, x1 + G, a, b)}[k]
-        arq(pl.caja(*c, z0, z1, "a", 0), f"pared_{nombre}_{i}", "pared")
-    a, n = largo[0], 0
-    for v in sorted((v for v in E["ventanas"] if v["pared"] == k), key=lambda v: v["a"]):
-        tramo(a, v["a"], 0, TECHO, n)
-        tramo(v["a"], v["b"], 0, v["z0"], n + 1)
-        tramo(v["a"], v["b"], v["z1"], TECHO, n + 2)
-        a, n = v["b"], n + 3
-    tramo(a, largo[1], 0, TECHO, n)
-
-
-for k in ("fondo", "frente", "izquierda", "derecha"):
-    pared(k, k)
+EXT = E.get("exterior")
 
 
 def local_pared(k):
@@ -100,59 +78,92 @@ def poner(o, M):
     return o
 
 
-SOL_DIR = None
-for i, v in enumerate(E["ventanas"]):
-    M, a, b, z0, z1 = local_pared(v["pared"]), v["a"], v["b"], v["z0"], v["z1"]
-    f, e = .055, .02                                    # marco
-    piezas = [pl.caja(a - f, a + .015, -e, G, z0 - .02, z1 + f, "a"), pl.caja(b - .015, b + f, -e, G, z0 - .02, z1 + f, "a"),
-              pl.caja(a, b, -e, G, z1 - .015, z1 + f, "a"), pl.caja(a, b, 0, G, z0 - .01, z0 + .02, "a"),
-              pl.caja(a - f - .03, b + f + .03, -.045, .02, z0 - .025, z0, "a"), pl.caja(a - f, b + f, -e * .8, .0, z0 - .09, z0 - .025, "a")]
-    for j, o in enumerate(piezas):
-        arq(poner(o, M), f"ventana{i}_marco{j}", "marco_ventana")
-    zm, h = (z0 + z1) / 2, .04
-    for j, (za, zb, y) in enumerate(((z0 + .02, zm + h / 2, .035), (zm - h / 2, z1 - .015, .065))):
-        A, B = a + .015, b - .015
-        for q, c in enumerate(((A, A + h, za, zb), (B - h, B, za, zb), (A, B, za, za + h), (A, B, zb - h, zb))):
-            arq(poner(pl.caja(c[0], c[1], y, y + .025, c[2], c[3], "a"), M), f"ventana{i}_hoja{j}{q}", "hoja_ventana")
-        if not CAJAS:
-            o = arq(poner(pl.caja(A + h, B - h, y + .010, y + .014, za + h, zb - h, "a", 0), M), f"ventana{i}_vidrio{j}", "vidrio")
+def habitacion():
+    arq(pl.caja(x0 - G, x1 + G, y0 - G, y1 + G, -.1, 0, "a", 0), "suelo", "suelo")
+    arq(pl.caja(x0 - G, x1 + G, y0 - G, y1 + G, TECHO, TECHO + .1, "a", 0), "techo", "techo")
+
+
+    def pared(nombre, k):
+        """Pared en coordenadas (a lo largo, z), partida alrededor de sus ventanas."""
+        largo = (x0, x1) if k in ("fondo", "frente") else (y0 - G, y1 + G)
+        def tramo(a, b, z0, z1, i):
+            if b - a < .002 or z1 - z0 < .002:
+                return
+            c = {"fondo": (a, b, y1, y1 + G), "frente": (a, b, y0 - G, y0), "izquierda": (x0 - G, x0, a, b), "derecha": (x1, x1 + G, a, b)}[k]
+            arq(pl.caja(*c, z0, z1, "a", 0), f"pared_{nombre}_{i}", "pared")
+        a, n = largo[0], 0
+        for v in sorted((v for v in E["ventanas"] if v["pared"] == k), key=lambda v: v["a"]):
+            tramo(a, v["a"], 0, TECHO, n)
+            tramo(v["a"], v["b"], 0, v["z0"], n + 1)
+            tramo(v["a"], v["b"], v["z1"], TECHO, n + 2)
+            a, n = v["b"], n + 3
+        tramo(a, largo[1], 0, TECHO, n)
+
+
+    for k in ("fondo", "frente", "izquierda", "derecha"):
+        pared(k, k)
+
+
+    for i, v in enumerate(E["ventanas"]):
+        M, a, b, z0, z1 = local_pared(v["pared"]), v["a"], v["b"], v["z0"], v["z1"]
+        f, e = .055, .02                                    # marco
+        piezas = [pl.caja(a - f, a + .015, -e, G, z0 - .02, z1 + f, "a"), pl.caja(b - .015, b + f, -e, G, z0 - .02, z1 + f, "a"),
+                  pl.caja(a, b, -e, G, z1 - .015, z1 + f, "a"), pl.caja(a, b, 0, G, z0 - .01, z0 + .02, "a"),
+                  pl.caja(a - f - .03, b + f + .03, -.045, .02, z0 - .025, z0, "a"), pl.caja(a - f, b + f, -e * .8, .0, z0 - .09, z0 - .025, "a")]
+        for j, o in enumerate(piezas):
+            arq(poner(o, M), f"ventana{i}_marco{j}", "marco_ventana")
+        zm, h = (z0 + z1) / 2, .04
+        for j, (za, zb, y) in enumerate(((z0 + .02, zm + h / 2, .035), (zm - h / 2, z1 - .015, .065))):
+            A, B = a + .015, b - .015
+            for q, c in enumerate(((A, A + h, za, zb), (B - h, B, za, zb), (A, B, za, za + h), (A, B, zb - h, zb))):
+                arq(poner(pl.caja(c[0], c[1], y, y + .025, c[2], c[3], "a"), M), f"ventana{i}_hoja{j}{q}", "hoja_ventana")
+            if not CAJAS:
+                o = arq(poner(pl.caja(A + h, B - h, y + .010, y + .014, za + h, zb - h, "a", 0), M), f"ventana{i}_vidrio{j}", "vidrio")
+                o.visible_shadow = False
+        if not CAJAS and MATS.get(f"exterior{i}"):          # fondo exterior: plano emisor con lo que se ve por la ventana
+            ma, mz = (b - a) * .9, (z1 - z0) * .6
+            o = pl.caja(a - ma, b + ma, G + .55, G + .56, z0 - mz, z1 + mz, "a", 0)
+            uv = (o.data.uv_layers.get("UVMap") or o.data.uv_layers.new(name="UVMap")).data
+            for p in o.data.polygons:
+                for li in p.loop_indices:
+                    co = o.data.vertices[o.data.loops[li].vertex_index].co
+                    uv[li].uv = ((co.x - a + ma) / (b - a + 2 * ma), (co.z - z0 + mz) / (z1 - z0 + 2 * mz))
+            o["uv_lista"] = 1
+            o = arq(poner(o, M), f"exterior{i}", f"exterior{i}")
             o.visible_shadow = False
-    if not CAJAS and MATS.get(f"exterior{i}"):          # fondo exterior: plano emisor con lo que se ve por la ventana
-        ma, mz = (b - a) * .9, (z1 - z0) * .6
-        o = pl.caja(a - ma, b + ma, G + .55, G + .56, z0 - mz, z1 + mz, "a", 0)
-        uv = (o.data.uv_layers.get("UVMap") or o.data.uv_layers.new(name="UVMap")).data
-        for p in o.data.polygons:
-            for li in p.loop_indices:
-                co = o.data.vertices[o.data.loops[li].vertex_index].co
-                uv[li].uv = ((co.x - a + ma) / (b - a + 2 * ma), (co.z - z0 + mz) / (z1 - z0 + 2 * mz))
-        o["uv_lista"] = 1
-        o = arq(poner(o, M), f"exterior{i}", f"exterior{i}")
-        o.visible_shadow = False
 
-# zocalo donde no hay muebles
-for k in ("fondo", "izquierda", "derecha", "frente"):
-    j = 0 if k in ("fondo", "frente") else 1
-    if k == "frente":
-        continue
-    ini, fin = (x0, x1) if j == 0 else (y0, y1)
-    ocup = sorted((o["pos"][j] - o["medidas"][0] / 2, o["pos"][j] + o["medidas"][0] / 2) for o in E["objetos"]
-                  if o.get("pared") == k and o["apoyo"] == "suelo")
-    if k == "izquierda":                                # fondo de los muebles de la pared del fondo
-        prof = max([o["medidas"][1] for o in E["objetos"] if o.get("pared") == "fondo" and o["apoyo"] == "suelo"
-                    and o["pos"][0] - o["medidas"][0] / 2 < x0 + .15] + [0])
-        fin -= prof
-    a = ini
-    for n, (p, q) in enumerate(ocup + [(fin, fin)]):
-        if p - a > .02:
-            arq(poner(pl.caja(a, min(p, fin), -.014, 0, 0, .085, "a", .003), local_pared(k)), f"zocalo_{k}_{n}", "zocalo")
-        a = max(a, q)
+    # zocalo donde no hay muebles
+    for k in ("fondo", "izquierda", "derecha", "frente"):
+        j = 0 if k in ("fondo", "frente") else 1
+        if k == "frente":
+            continue
+        ini, fin = (x0, x1) if j == 0 else (y0, y1)
+        ocup = sorted((o["pos"][j] - o["medidas"][0] / 2, o["pos"][j] + o["medidas"][0] / 2) for o in E["objetos"]
+                      if o.get("pared") == k and o["apoyo"] == "suelo")
+        if k == "izquierda":                                # fondo de los muebles de la pared del fondo
+            prof = max([o["medidas"][1] for o in E["objetos"] if o.get("pared") == "fondo" and o["apoyo"] == "suelo"
+                        and o["pos"][0] - o["medidas"][0] / 2 < x0 + .15] + [0])
+            fin -= prof
+        a = ini
+        for n, (p, q) in enumerate(ocup + [(fin, fin)]):
+            if p - a > .02:
+                arq(poner(pl.caja(a, min(p, fin), -.014, 0, 0, .085, "a", .003), local_pared(k)), f"zocalo_{k}_{n}", "zocalo")
+            a = max(a, q)
 
-# falso techo sobre los armarios altos
-for n, o in enumerate(o for o in E["objetos"] if o["tipo"] == "armario_alto"):
-    zt = o["pos"][2] + o["medidas"][2]
-    if .03 < TECHO - zt < .7:
-        c = pl.caja(-o["medidas"][0] / 2, o["medidas"][0] / 2, -o["medidas"][1] / 2 + .02, o["medidas"][1] / 2, zt, TECHO, "a", 0)
-        arq(poner(c, Matrix.Translation((o["pos"][0], o["pos"][1], 0)) @ Matrix.Rotation(o["giro"], 4, "Z")), f"falso_techo_{n}", "pared")
+    # falso techo sobre los armarios altos
+    for n, o in enumerate(o for o in E["objetos"] if o["tipo"] == "armario_alto"):
+        zt = o["pos"][2] + o["medidas"][2]
+        if .03 < TECHO - zt < .7:
+            c = pl.caja(-o["medidas"][0] / 2, o["medidas"][0] / 2, -o["medidas"][1] / 2 + .02, o["medidas"][1] / 2, zt, TECHO, "a", 0)
+            arq(poner(c, Matrix.Translation((o["pos"][0], o["pos"][1], 0)) @ Matrix.Rotation(o["giro"], 4, "Z")), f"falso_techo_{n}", "pared")
+
+
+if EXT:
+    import exterior_bl
+    exterior_bl.terreno(E, arq, MATS, CAJAS)
+    exterior_bl.edificios(E, arq, poner, MATS, CAJAS)
+else:
+    habitacion()
 
 # ------------------------------------------------------------------ objetos
 fuentes = {}
@@ -202,7 +213,7 @@ for o in E["objetos"]:
         S.collection.objects.link(ob)
         esc = [o.get("escala", 1.0)] * 3
     ob.name = o["instancia"]
-    ob.location, ob.rotation_euler, ob.scale = o["pos"], (0, 0, o["giro"]), esc
+    ob.location, ob.rotation_euler, ob.scale = o["pos"], (0, 0, o["giro"]), o.get("escala3") or esc
     ob["tipo"], ob["asset"] = o["tipo"], o["asset"]
     mover(ob, C_OBJ)
 
@@ -214,7 +225,7 @@ W, H = E["W"], E["H"]
 cam.data.sensor_fit = "HORIZONTAL" if W >= H else "VERTICAL"
 cam.data.sensor_width = cam.data.sensor_height = 36.0
 cam.data.lens = E["f"] / max(W, H) * 36.0
-cam.data.clip_start = .02
+cam.data.clip_start, cam.data.clip_end = .02, 2000 if EXT else 100
 S.camera = cam
 
 # ------------------------------------------------------------------ luces
@@ -234,32 +245,44 @@ def area(nombre, pos, rot, tam, vatios, color):
     return o
 
 
-w = bpy.data.worlds.new("mundo")
-w.use_nodes = True
-w.node_tree.nodes["Background"].inputs[0].default_value = (.75, .85, 1, 1)
-w.node_tree.nodes["Background"].inputs[1].default_value = .4 * luz.get("interior", 1.0)
-S.world = w
-k = luz.get("interior", 1.0)
-cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
-area("relleno_techo", (cx, cy, TECHO - .03), (0, 0, 0), ((x1 - x0) * .6, (y1 - y0) * .6), 38 * k * max(1, (x1 - x0) * (y1 - y0) / 16), col)
-t = Vector(E["camara"][i][3] for i in range(3))
-fw = -Vector(E["camara"][i][2] for i in range(3))
-r = area("relleno_camara", t - fw * .15 + Vector((0, 0, .55)), fw.to_track_quat("-Z", "Y").to_euler(), (1.2, .8), 9 * luz.get("camara", 1.0), col)
-lado = E["ventanas"][0]["pared"] if E["ventanas"] else "izquierda"   # rebote suave desde el lado contrario a la ventana
-px_, hx = (x0 + .1, 1) if lado == "derecha" else (x1 - .1, -1)
-area("relleno_lateral", (px_, cy, 1.5), Vector((hx, .25, -.05)).to_track_quat("-Z", "Z").to_euler(), ((y1 - y0) * .5, 1.6), 14 * luz.get("lateral", 1.0), col)
-for i, v in enumerate(E["ventanas"]):
-    M = local_pared(v["pared"])
-    c = M @ Vector(((v["a"] + v["b"]) / 2, G + .30, (v["z0"] + v["z1"]) / 2))
-    hacia = (M.to_3x3() @ Vector((0, -1, 0))).normalized()
-    area(f"ventana{i}", c, hacia.to_track_quat("-Z", "Z").to_euler(), (v["b"] - v["a"], v["z1"] - v["z0"]), 75 * luz.get("ventana", 1.0),
-         luz.get("color_ventana", [1, .90, .74]))
-    if i == 0:
-        sol = bpy.data.objects.new("sol", bpy.data.lights.new("sol", "SUN"))
-        lado = M.to_3x3() @ Vector((.35, 0, 0))
-        sol.rotation_euler = (hacia + lado + Vector((0, 0, -.55))).to_track_quat("-Z", "Y").to_euler()
-        sol.data.energy, sol.data.angle, sol.data.color = 3.2 * luz.get("sol", 1.0), .03, luz.get("color_ventana", [1, .86, .66])
-        C_LUZ.objects.link(sol)
+if EXT:
+    FUERZA_MUNDO = exterior_bl.cielo(S, EXT, luz, C_LUZ)
+else:
+    w = bpy.data.worlds.new("mundo")
+    w.use_nodes = True
+    w.node_tree.nodes["Background"].inputs[0].default_value = (.75, .85, 1, 1)
+    w.node_tree.nodes["Background"].inputs[1].default_value = .4 * luz.get("interior", 1.0)
+    S.world = w
+    k = luz.get("interior", 1.0)
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    area("relleno_techo", (cx, cy, TECHO - .03), (0, 0, 0), ((x1 - x0) * .6, (y1 - y0) * .6), 38 * k * max(1, (x1 - x0) * (y1 - y0) / 16), col)
+    t = Vector(E["camara"][i][3] for i in range(3))
+    fw = -Vector(E["camara"][i][2] for i in range(3))
+    r = area("relleno_camara", t - fw * .15 + Vector((0, 0, .55)), fw.to_track_quat("-Z", "Y").to_euler(), (1.2, .8), 9 * luz.get("camara", 1.0), col)
+    lado = E["ventanas"][0]["pared"] if E["ventanas"] else "izquierda"   # rebote suave desde el lado contrario a la ventana
+    px_, hx = (x0 + .1, 1) if lado == "derecha" else (x1 - .1, -1)
+    area("relleno_lateral", (px_, cy, 1.5), Vector((hx, .25, -.05)).to_track_quat("-Z", "Z").to_euler(), ((y1 - y0) * .5, 1.6), 14 * luz.get("lateral", 1.0), col)
+    for i, v in enumerate(E["ventanas"]):
+        M = local_pared(v["pared"])
+        c = M @ Vector(((v["a"] + v["b"]) / 2, G + .30, (v["z0"] + v["z1"]) / 2))
+        hacia = (M.to_3x3() @ Vector((0, -1, 0))).normalized()
+        area(f"ventana{i}", c, hacia.to_track_quat("-Z", "Z").to_euler(), (v["b"] - v["a"], v["z1"] - v["z0"]), 75 * luz.get("ventana", 1.0),
+             luz.get("color_ventana", [1, .90, .74]))
+        if i == 0:
+            sol = bpy.data.objects.new("sol", bpy.data.lights.new("sol", "SUN"))
+            lado = M.to_3x3() @ Vector((.35, 0, 0))
+            sol.rotation_euler = (hacia + lado + Vector((0, 0, -.55))).to_track_quat("-Z", "Y").to_euler()
+            sol.data.energy, sol.data.angle, sol.data.color = 3.2 * luz.get("sol", 1.0), .03, luz.get("color_ventana", [1, .86, .66])
+            C_LUZ.objects.link(sol)
+    FUERZA_MUNDO = w.node_tree.nodes["Background"].inputs[1]
+for o in E["objetos"]:                                  # lamparas encendidas: punto de luz a la altura de la pantalla
+    if o.get("luz") and not CAJAS:
+        l = bpy.data.lights.new(f"lampara_{o['instancia']}", "POINT")
+        l.energy, l.color, l.shadow_soft_size = o["luz"]["vatios"] * luz.get("lampara", 1.0), o["luz"]["color"], .06
+        ob = bpy.data.objects.new(l.name, l)
+        ob.location = Vector(o["pos"]) + Vector((0, 0, o["medidas"][2] * o["luz"]["z"]))
+        C_LUZ.objects.link(ob)
+        S.objects[o["instancia"]].visible_shadow = False    # la luz atraviesa la pantalla
 S.view_settings.view_transform = "AgX"
 S.view_settings.look = "AgX - Medium High Contrast"
 S.view_settings.exposure = luz.get("exposicion", 0.0)
@@ -283,12 +306,16 @@ elif MODO == "luces":
         b = m.node_tree and next((n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
         if b:
             b.inputs["Emission Strength"].default_value = 0
-    mundo = w.node_tree.nodes["Background"].inputs[1]
+    mundo = FUERZA_MUNDO
     fuerza, capas = mundo.default_value, {}
-    for g, prefijos in (("interior", ("relleno_techo",)), ("camara", ("relleno_camara",)), ("lateral", ("relleno_lateral",)), ("ventana", ("ventana",)), ("sol", ("sol",))):
+    grupos = [("cielo", ("-",)), ("sol", ("sol",))] if EXT else \
+        [("interior", ("relleno_techo",)), ("camara", ("relleno_camara",)), ("lateral", ("relleno_lateral",)), ("ventana", ("ventana",)), ("sol", ("sol",))]
+    if any(o.name.startswith("lampara") for o in C_LUZ.objects):
+        grupos.append(("lampara", ("lampara",)))
+    for g, prefijos in grupos:
         for o in C_LUZ.objects:
             o.hide_render = not o.name.startswith(prefijos)
-        mundo.default_value = fuerza if g == "interior" else 0
+        mundo.default_value = fuerza if g in ("interior", "cielo") else 0
         S.render.filepath = str(DST / f"luz_{g}.exr")
         bpy.ops.render.render(write_still=True)
         im = bpy.data.images.load(S.render.filepath)
@@ -344,6 +371,9 @@ else:
     centro = Vector((E.get("centro") or [cx, cy, .9]))
     p = Vector((x1 - .35, y0 + .9, 1.75))
     c2.location, c2.data.lens = p, 22
+    if EXT:                                             # a vuelo de pajaro, desde un lado
+        p = Vector((centro.x + 16, t.y - 5, t.z + 11))
+        c2.location, c2.data.lens, centro = p, 24, centro + Vector((-2, 6, 0))
     c2.rotation_euler = (centro - p).to_track_quat("-Z", "Y").to_euler()
     S.camera = c2
     S.cycles.samples = R["muestras_control"] * 2

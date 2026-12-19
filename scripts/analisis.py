@@ -20,7 +20,7 @@ incluidos los pequenos. Cada tipo distinto va UNA sola vez, con su numero de ins
 Un jarron con flores es un solo objeto. Separa muebles altos (upper cabinet) y bajos (base cabinet).
 {notas}
 Formato:
-{{"descripcion": "una frase", "ambiente": "iluminacion y estilo en una frase en ingles",
+{{"descripcion": "una frase", "ambiente": "iluminacion y estilo en una frase en ingles", "lugar": "interior | exterior",
  "objetos": [{{"nombre": "nombre corto en espanol",
    "consulta": "sustantivo en ingles para un detector, 1 a 3 palabras",
    "ruta": "modelar_blender (superficie dura simple) | generar_trellis (organico o detallado) | arquitectura",
@@ -155,5 +155,6 @@ def analizar(cerebro, imagenes: list[Path], carpeta: Path, log, solo_texto: bool
     for t in ARQUITECTURA:
         if t not in hay:
             objetos.append(_entrada(t, t, CATALOGO[t]["consulta"], {}) | {"max": CATALOGO[t]["max"]})
-    return {"fuente": fuente, "descripcion": (r or {}).get("descripcion", ""), "ambiente": (r or {}).get("ambiente", ""),
+    return {"fuente": fuente, "descripcion": (r or {}).get("descripcion", ""), "ambiente": (r or {}).get("ambiente", ""), "lugar": str((r or {}).get("lugar") or "").lower(),
+            "lista_llm": [{k: str(o.get(k) or "") for k in ("nombre", "consulta", "descripcion")} for o in (r or {}).get("objetos") or [] if isinstance(o, dict)] if fuente == "llm" else [],
             "notas": notas, "objetos": objetos}

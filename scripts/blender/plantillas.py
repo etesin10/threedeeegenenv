@@ -439,4 +439,6 @@ def generica(w, d, h, p):
     return [caja(-w / 2, w / 2, -d / 2, d / 2, 0, h, "cuerpo", min(w, d, h) * .04, 3)]
 
 
-PLANTILLAS = {f.__name__: f for f in (armario, estanteria, mesa, cocina, nevera, campana, puerta, enchufe, plano, tela, generica)}
+import naturaleza  # noqa: E402
+
+PLANTILLAS = {f.__name__: f for f in (armario, estanteria, mesa, cocina, nevera, campana, puerta, enchufe, plano, tela, generica)} | naturaleza.PLANTILLAS

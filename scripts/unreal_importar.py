@@ -52,8 +52,20 @@ with unreal.ScopedSlowTask(len(L["objetos"]), "Escenas3D") as barra:
         if not ac:
             unreal.log_error("Escenas3D: no hay un nivel abierto donde colocar objetos. Abre o crea un nivel y repite.")
             break
-        ac.set_actor_scale3d(unreal.Vector(o["escala"], o["escala"], o["escala"]))
+        e = o["escala"] if isinstance(o["escala"], list) else [o["escala"]] * 3
+        ac.set_actor_scale3d(unreal.Vector(*e))
         ac.set_actor_label(o["nombre"])
+        ac.set_folder_path(CARPETA)
+for i, l in enumerate(L.get("luces", [])):
+    clase = {"sol": unreal.DirectionalLight, "lampara": unreal.PointLight}[l["tipo"]]
+    ac = actores.spawn_actor_from_class(clase, unreal.Vector(*l.get("posicion", [0, 0, 0])), rot(l["rotacion"]) if "rotacion" in l else unreal.Rotator())
+    ac.light_component.set_light_color(unreal.LinearColor(*l["color"], 1))
+    ac.light_component.set_intensity(l["intensidad"])
+    ac.set_actor_label(f"luz_{l['tipo']}_{i}")
+    ac.set_folder_path(CARPETA)
+if L.get("exterior"):
+    for clase in (unreal.SkyAtmosphere, unreal.SkyLight):
+        ac = actores.spawn_actor_from_class(clase, unreal.Vector(0, 0, 0))
         ac.set_folder_path(CARPETA)
 c = L["camara"]
 cam = actores.spawn_actor_from_class(unreal.CameraActor, unreal.Vector(*c["posicion"]), rot(c["rotacion"]))

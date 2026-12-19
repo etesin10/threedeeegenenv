@@ -169,7 +169,7 @@ def generar_referencias(ctx, tareas: list[dict], img: Image.Image, carpeta: Path
             up = ctx.comfy.upload_image(Path(usuario) if usuario else crudo)
             mejor = None
             for k in range(2):
-                wf = workflows.flux_reference(cfg, PROMPT_REF.format(desc=sin_colores(t["desc"]), sim=SIMETRIA.get(t["tipo"], ""), extra=t.get("ajuste", "")),
+                wf = workflows.flux_reference(cfg, t.get("prompt") or PROMPT_REF.format(desc=sin_colores(t["desc"]), sim=SIMETRIA.get(t["tipo"], ""), extra=t.get("ajuste", "")),
                                               ctx.cfg["agente"]["semilla"] + 10 * ronda + k, f"escenas3d/{t['asset']}_ref", up)
                 try:
                     r = ctx.comfy.collect(ctx.comfy.run(wf, cfg["comfyui"]["timeout_referencia_s"]), (".png",))
@@ -192,7 +192,8 @@ def generar_referencias(ctx, tareas: list[dict], img: Image.Image, carpeta: Path
             ctx.log(f"    referencia {t['asset']}: {t['ref_problemas'] or 'ok'}")
         if ronda or not ctx.cerebro.disponible:
             return
-        pend = _revisar_hoja(ctx, tareas, carpeta)
+        pend = [t for t in tareas if not t.get("prompt")]
+        pend = _revisar_hoja(ctx, pend, carpeta) if pend else []
 
 
 def _revisar_hoja(ctx, tareas, carpeta) -> list[dict]:
@@ -412,8 +413,15 @@ def ajustar_instancias(insts: list[dict], glb: str, escena: dict, prof: np.ndarr
         chico = o["apoyo"] == "sobre"
         radio = max(.03, min(.22, .45 * max(o["medidas"][:2])))
         giros = np.radians(np.arange(0, 360, 30))
-        r = geo.ajustar_pose(pts, m, prof, escena["marco"], escena["f"], o["pos"], k, giros, radio=radio,
-                             escalas=(.95, 1.0, 1.05) if not chico else (.92, 1.0, 1.08))
+        if escena.get("exterior"):                     # a 10-40 m: mas margen, y los coches aparcan alineados con el edificio
+            b = max(o["bbox"][2] - o["bbox"][0], o["bbox"][3] - o["bbox"][1])
+            coche = o.get("clase") == "coche"
+            r = geo.ajustar_pose(pts, m, prof, escena["marco"], escena["f"], o["pos"], k, np.radians([0, 90, 180, 270]) if coche and b < 130 else giros,
+                                 radio=1.4 if coche else .4, escalas=(1.0,) if coche else (.93, 1.0, 1.07),
+                                 res=int(np.clip(55 * max(m.shape) / b, 160, 420)), tol=.35 if coche else .2)
+        else:
+            r = geo.ajustar_pose(pts, m, prof, escena["marco"], escena["f"], o["pos"], k, giros, radio=radio,
+                                 escalas=(.95, 1.0, 1.05) if not chico else (.92, 1.0, 1.08))
         g = r["giro"]
         cam = escena["marco"]["t"]
         frente = float(np.arctan2(cam[0] - r["x"], -(cam[1] - r["y"])))   # giro con el que su cara (-Y) mira a la camara
@@ -423,6 +431,9 @@ def ajustar_instancias(insts: list[dict], glb: str, escena: dict, prof: np.ndarr
             t = min(mesas, key=lambda t: np.hypot(t["pos"][0] - o["pos"][0], t["pos"][1] - o["pos"][1]))
             o["hacia_mesa"] = round(float(np.degrees(np.arctan2(t["pos"][1] - r["y"], t["pos"][0] - r["x"]))), 1)
         o["pos"][0], o["pos"][1], o["giro"], o["ajuste"] = r["x"], r["y"], g, r["puntuacion"]
+        if escena.get("exterior"):
+            pf = np.array(escena["exterior"]["terreno"]["perfil"])
+            o["pos"][2] = float(np.interp(r["y"], pf[:, 0], pf[:, 1]))
         esc.append((r["escala"], r["puntuacion"]))
         log(f"    {o['instancia']}: encaje {r['puntuacion']:.2f}, giro {np.degrees(g):.0f}, escala {r['escala']:.2f}")
     e = float(np.average([a for a, _ in esc], weights=[max(b, .05) ** 2 for _, b in esc]))
