@@ -13,7 +13,7 @@ Al 2026-12-18, el flujo termina solo en interiores y exteriores, con y sin LLM. 
 | `cocina_sin_llm`, `--llm ninguno` | 7,6/10 por reglas. Desde cero, 32,5 min; repetida desde `medir`, 11,2 min |
 | `ejemplo_texto`, solo texto y `--llm ninguno` | 31,7 min desde cero. Repetida desde `objetos`: 3,7 min, 5/10 por reglas |
 | Unreal 5.8 sin interfaz | Entran los 144 objetos del exterior y la arquitectura, en cm, con sol y cielo. El editor falla después, ya con todo colocado (ver abajo) |
-| Tests | 122 |
+| Tests | 126 |
 
 **Sin probar:** los proveedores de pago (solo tests de la petición), las pausas y la ruta `codigo` en una escena real, más exteriores que
 el del edificio de madera, un exterior a partir de texto, y ver las escenas en el editor de Unreal con gráficos.
@@ -35,7 +35,7 @@ el del edificio de madera, un exterior a partir de texto, y ver las escenas en e
 | `scripts/analisis.py`, `catalogo.yaml` | Lista de objetos y vocabulario |
 | `scripts/vision.py`, `geometria.py` | SAM 3, MoGe-2, cámara, suelo, paredes, ajuste de pose |
 | `scripts/disposicion.py` | De máscaras a cajas con medidas; armarios, ventanas, cortinas, apoyos |
-| `scripts/api.py`, `scripts/api_cola.py` | API local y su cola (`docs/api.md`); llama a `escena.py` sin modificarlo |
+| `scripts/api.py`, `scripts/api_cola.py`, `scripts/api_procesos.py` | API local y su cola (`docs/api.md`); llama a `escena.py` sin modificarlo |
 | `scripts/exterior.py` | Exteriores: terreno, fachadas, plantas, coches y losas a partir de las máscaras |
 | `scripts/objetos.py` | Referencias, TRELLIS.2, texturas de la foto, modelos escritos por el LLM |
 | `scripts/materiales.py`, `comparar.py` | Poly Haven, color, contraste, reparto de luz y corrección |

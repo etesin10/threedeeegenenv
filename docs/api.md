@@ -9,6 +9,18 @@ Doble clic en `Iniciar-API.cmd`. Contrato y formulario de prueba: http://127.0.0
 Otro puerto: `Iniciar-API.cmd --puerto 8770`, o la variable `ESCENAS3D_API_PUERTO`. Solo escucha en 127.0.0.1: no se llega desde otros equipos.
 No tiene clave, así que cualquier programa de este PC puede usarla.
 
+## Apagar
+Tres formas, todas equivalentes: **Ctrl+C** en la ventana de la API (si Windows pregunta por el archivo por lotes, responde S), **cerrar esa ventana**,
+o doble clic en **`Detener-API.cmd`** (desde un programa, `POST /apagar`). En otro puerto: `Detener-API.cmd --puerto 8770`.
+
+Si hay una escena en marcha:
+- Se corta entera: el pipeline, el Blender sin interfaz y su trabajo en ComfyUI. ComfyUI y tu Blender siguen abiertos.
+- Queda como `interrumpido` y **no vuelve a empezar sola**. `POST /escenas/{id}/reintentar` la sigue desde su última etapa completa.
+- Un proceso oculto devuelve a LM Studio el modelo que tenía. Tarda de 1 a 4 minutos más; su registro es `logs/api/limpieza.log`.
+- Lo que estaba en cola se conserva y continúa al abrir la API de nuevo.
+
+Si la API muere de golpe (Administrador de tareas), Windows corta también la escena; el resto de la limpieza se hace al volver a abrirla.
+
 ## Flujo
 ```mermaid
 flowchart TD
@@ -24,6 +36,9 @@ flowchart TD
     H -->|"pausa (revision=pausas)"| P["pausado"]
     P -->|"POST /escenas/id/continuar"| E
     H -->|"falla"| X["error, con su motivo"]
+    H -->|"se apaga la API"| K["interrumpido"]
+    X -->|"POST /escenas/id/reintentar"| E
+    K -->|"POST /escenas/id/reintentar"| E
     H -->|"acaba"| S["terminado: salida/nombre"]
     A -.->|"GET /escenas/id, cada 10 s"| I["Estado, etapa y tiempos"]
     S --> R["GET /escenas/id/resultado"]
@@ -38,10 +53,12 @@ flowchart TD
 | `GET /escenas/{id}` | Estado, etapa, tiempos, nota y errores |
 | `DELETE /escenas/{id}` | Cancela un trabajo que sigue en cola. Uno ya empezado no se corta |
 | `POST /escenas/{id}/continuar` | Sigue tras una pausa |
+| `POST /escenas/{id}/reintentar` | Sigue un trabajo interrumpido o con error |
 | `GET /escenas/{id}/registro` | Registro completo del pipeline |
 | `GET /escenas/{id}/resultado` | Lista de archivos, con tamaño y enlace |
 | `GET /escenas/{id}/resultado/{ruta}` | Descarga un archivo |
 | `GET /salud` | ComfyUI, LM Studio, Blender, cola y disco |
+| `POST /apagar` | Apaga la API |
 
 ### Campos de `POST /escenas` (formulario multipart)
 | Campo | Valor |
@@ -56,7 +73,8 @@ flowchart TD
 | `blender` | `auto` (por defecto), `mcp` o `headless` |
 
 ### Estados
-`en_cola` → `ejecutando` → `terminado`, `error` o `pausado`. Un trabajo en cola puede acabar en `cancelado`.
+`en_cola` → `ejecutando` → `terminado`, `error` o `pausado`. Un trabajo en cola puede acabar en `cancelado`,
+y uno en marcha, en `interrumpido` si se apaga la API.
 
 ## Ejemplos
 curl, en PowerShell:
@@ -90,9 +108,9 @@ open("escena.glb", "wb").write(requests.get(f"{API}/escenas/{t['id']}/resultado/
 ## Cómo se comporta
 - **De uno en uno.** Cada escena usa casi toda la memoria. La cola también espera a las escenas lanzadas con `Escena.cmd`.
 - Entre una y otra pasan de 2 a 4 minutos más: LM Studio recarga su modelo después de que el trabajo ya figure como `terminado`.
-- **Si cierras la API**, la escena en marcha sigue. Al abrirla de nuevo recoge su resultado y continúa la cola.
 - `importar_en_unreal.py` usa rutas de este PC: ejecútalo con los archivos en `salida/<nombre>`, no con los descargados.
 - La API no borra escenas. Al cancelar, solo retira de `01_entrada` los archivos que ella misma puso.
 - Una página web abierta en el navegador no puede enviar trabajos, salvo que se sirva desde este PC.
 
-Código: `scripts/api.py` (contrato y llamadas) y `scripts/api_cola.py` (cola y ejecución). Pruebas: `tests/test_api.py`.
+Código: `scripts/api.py` (contrato y llamadas) y `scripts/api_cola.py` (cola y ejecución) y
+`scripts/api_procesos.py` (corte y limpieza). Pruebas: `tests/test_api.py`.
