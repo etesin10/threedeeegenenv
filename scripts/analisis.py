@@ -134,8 +134,12 @@ def analizar(cerebro, imagenes: list[Path], carpeta: Path, log, solo_texto: bool
     if len(objetos) < 2:
         log("  objetos: sin lista del LLM; uso el vocabulario del catalogo")
         objetos, fuente = vocabulario(), "vocabulario"
-        ms = mencionados(" ".join(f.read_text(encoding="utf-8", errors="ignore") for f in sorted(carpeta.glob("*.txt"))))
+        texto = " ".join(f.read_text(encoding="utf-8", errors="ignore") for f in sorted(carpeta.glob("*.txt")))
+        ms = mencionados(texto)
+        redonda = re.search(r"\bmes(?:a|ita)s?\b(?: \w+){0,3} redond|\bround (?:\w+ ){0,3}table", texto.lower())
         for o in objetos:                              # sin foto del usuario, su texto es el inventario
+            if redonda and o["plantilla"] == "mesa":
+                o["descripcion"] = "round " + o["descripcion"]
             o["mencion"] = 1 if o["tipo"] in ms else -1 if ms and solo_texto else 0
         if ms:
             log("  el texto nombra: " + ", ".join(sorted(ms)))

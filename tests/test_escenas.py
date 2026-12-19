@@ -607,5 +607,7 @@ def test_el_texto_hace_de_inventario(tmp_path):
             return None
     r = {o["tipo"]: o.get("mencion", 0) for o in analisis.analizar(SinLLM(), [], tmp_path, print, True)["objetos"]}
     assert r["sillon"] == 1 and r["silla"] == -1
+    d = {o["tipo"]: o["descripcion"] for o in analisis.analizar(SinLLM(), [], tmp_path, print, True)["objetos"]}
+    assert d["mesa_centro"] == "round coffee table"
     r = {o["tipo"]: o.get("mencion", 0) for o in analisis.analizar(SinLLM(), [], tmp_path, print, False)["objetos"]}
     assert r["silla"] == 0

@@ -244,7 +244,26 @@ def _es_redonda(m, p, c, z) -> bool:
         return False
     _, di, err = _circulo(m, c, z)
     lado = float(np.ptp(np.percentile(p, [2, 98], axis=0), axis=0).max())
-    return bool(err < .04 and .75 * lado < di < 1.5 * lado)
+    return bool(err < .045 and err < _error_rectangulo(m, c, z) and .75 * lado < di < 1.5 * lado)
+
+
+def _error_rectangulo(m, c, z) -> float:
+    """Lo mismo que el error del circulo, para el mejor rectangulo: distancia del borde a sus lados."""
+    q = _contorno_tablero(m, c, z)
+    q = q[np.isfinite(q).all(1)]
+    mejor = 1.0
+    for g in np.radians(np.arange(0, 90, 2)):
+        x = q @ np.array([[np.cos(g), -np.sin(g)], [np.sin(g), np.cos(g)]])
+        lo, hi = np.percentile(x, 1, axis=0), np.percentile(x, 99, axis=0)
+        for _ in range(8):                             # los lados se recolocan con los puntos que les tocan
+            d = np.abs(np.column_stack([x - lo, x - hi]))
+            k, e = d.argmin(1), d.min(1)
+            ok = e <= np.percentile(e, 65)
+            for i in range(4):
+                if (z_ := ok & (k == i)).sum() > 3:
+                    (lo if i < 2 else hi)[i % 2] = np.median(x[z_, i % 2])
+        mejor = min(mejor, float(np.percentile(np.abs(np.column_stack([x - lo, x - hi])).min(1), 60) / max(hi - lo)))
+    return mejor
 
 
 def _plano(d, m, c) -> dict | None:
