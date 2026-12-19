@@ -69,10 +69,12 @@ def depurar(dets: list[dict], objetos: list[dict], vocabulario: bool = False) ->
 
 
 def _especial(o: dict) -> bool:
+    """Arquitectura y armarios: se tratan por superficie, no compiten por pixeles con los muebles."""
     return o["ruta"] in ("superficie", "ventana") or o["plantilla"] == "armario"
 
 
 def _repartir(dets: list[dict], objetos: list[dict], estricto: bool = False) -> list[dict]:
+    """Cada region de la foto, para un solo objeto: gana la deteccion con mejor puntuacion."""
     por_consulta: dict[str, dict] = {}
     for o in objetos:
         por_consulta.setdefault(o["consulta"], o)
@@ -110,6 +112,7 @@ def _repartir(dets: list[dict], objetos: list[dict], estricto: bool = False) -> 
 
 
 def _borde(b, W, H, m=3):
+    """Que lados del encuadre toca una caja: el objeto puede estar cortado por ahi."""
     return {"izq": b[0] <= m, "der": b[2] >= W - m, "arr": b[1] <= m, "aba": b[3] >= H - m}
 
 
@@ -154,6 +157,7 @@ def rect_minimo(p2: np.ndarray) -> tuple[np.ndarray, float, float, float]:
 
 
 def en_pared(k, a, b, z0, z1, fondo, pw, sep=0.0) -> dict:
+    """Caja de algo apoyado en la pared `k`, que ocupa de `a` a `b` a lo largo, de z0 a z1 y `fondo` hacia la habitacion."""
     cen, s = (a + b) / 2, fondo / 2 + sep
     x, y = {"fondo": (cen, pw - s), "izquierda": (pw + s, cen), "derecha": (pw - s, cen)}[k]
     return {"pared": k, "pos": [float(x), float(y), float(z0)], "giro": GIRO_PARED[k],
@@ -189,6 +193,7 @@ def _adosado(d, m, c) -> dict | None:
 
 
 def _libre(d, m, c) -> dict | None:
+    """Caja de un objeto que no esta contra una pared. La foto solo ensena la cara cercana: el resto sale del catalogo."""
     caja = geo.caja_objeto(c["Q"], m)
     if not caja:
         return None
@@ -305,6 +310,7 @@ def _tela(d, m, c, sep=0.05) -> dict | None:
 
 
 def _ventana(d, m, c) -> dict | None:
+    """Hueco de una ventana en su pared: de `a` a `b` y de z0 a z1."""
     r = _tela(d, m, c, sep=0.0)
     if not r:
         return None
@@ -314,6 +320,7 @@ def _ventana(d, m, c) -> dict | None:
 
 
 def _meta(inst: dict, d: dict) -> dict:
+    """Une la caja medida con la ficha del objeto y los datos de su deteccion."""
     o = d["obj"]
     return {"tipo": o["tipo"] or o["id"], "objeto": o["id"], "ruta": o["ruta"], "plantilla": o["plantilla"],
             "apoyo": o["apoyo"], "mascara": d["mascara"], "bbox": d["bbox"], "puntuacion": d["puntuacion"],
@@ -366,6 +373,7 @@ def _armarios(dets, c) -> list[dict]:
 
 
 def _separar(partes):
+    """Puertas que no se solapan, de izquierda a derecha."""
     res: list[dict] = []
     for p in sorted(partes, key=lambda p: p["a"]):
         if not res or p["a"] > res[-1]["b"] - 0.4 * (p["b"] - p["a"]):
@@ -403,6 +411,7 @@ def _apoyos(objs, c):
 
 
 def _numerar(objs):
+    """Nombre de cada instancia (silla_2) y modelo que comparte con las demas (silla)."""
     n: dict[str, int] = {}
     altos: dict[str, list[float]] = {}
     for o in objs:
@@ -422,10 +431,12 @@ def _numerar(objs):
 
 
 def _lim(o, j):
+    """Extremos del mueble a lo largo del eje `j`."""
     return o["pos"][j] - o["medidas"][0] / 2, o["pos"][j] + o["medidas"][0] / 2
 
 
 def _fijar(o, j, a, b):
+    """Coloca el mueble entre `a` y `b` a lo largo del eje `j`."""
     o["pos"][j], o["medidas"][0] = (a + b) / 2, b - a
 
 
@@ -500,6 +511,7 @@ def _limites(e):
 
 
 def construir(P: np.ndarray, f: float, dets: list[dict], cfg: dict, log=print) -> dict:
+    """Mapa de puntos + detecciones -> descripcion de la habitacion (escena.json) con cada objeto medido y colocado."""
     H, W, _ = P.shape
 
     def union(tipo):

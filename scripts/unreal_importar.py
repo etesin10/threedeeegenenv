@@ -18,6 +18,7 @@ actores = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
 
 
 def importar(archivo, asset):
+    """Importa un archivo en el proyecto y devuelve su malla, o None."""
     carpeta = f"{DESTINO}/{asset}"
     t = unreal.AssetImportTask()
     t.filename, t.destination_path = os.path.join(RAIZ, archivo), carpeta
@@ -32,6 +33,7 @@ def importar(archivo, asset):
 
 
 def rot(r):
+    """Rotacion de layout.json -> Rotator de Unreal."""
     return unreal.Rotator(roll=r["roll"], pitch=r["pitch"], yaw=r["yaw"])
 
 

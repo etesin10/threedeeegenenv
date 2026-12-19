@@ -56,11 +56,13 @@ def cargar_config(ruta: Path | None = None) -> dict:
 
 
 def slug(t: str, n: int = 40) -> str:
+    """Nombre apto para archivos: minusculas, sin acentos, con guiones bajos y `n` caracteres como mucho."""
     t = unicodedata.normalize("NFKD", t).encode("ascii", "ignore").decode().lower()
     return re.sub(r"[^a-z0-9]+", "_", t).strip("_")[:n].strip("_") or "objeto"
 
 
 def leer_json(p: Path, defecto=None):
+    """Contenido del archivo, o `defecto` si no existe o no es JSON valido."""
     try:
         return json.loads(Path(p).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -68,6 +70,7 @@ def leer_json(p: Path, defecto=None):
 
 
 def guardar_json(p: Path, datos) -> Path:
+    """Escribe el JSON de una vez (archivo temporal + cambio de nombre): nadie lo lee a medias."""
     p = Path(p)
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(p.suffix + ".tmp")
@@ -77,6 +80,7 @@ def guardar_json(p: Path, datos) -> Path:
 
 
 def _np(o):
+    """Convierte a JSON los tipos de numpy y las rutas."""
     if hasattr(o, "tolist"):
         return o.tolist()
     if isinstance(o, Path):
@@ -85,11 +89,15 @@ def _np(o):
 
 
 class Registro:
+    """Escribe cada mensaje, con su hora, en la pantalla y en logs/escena_<nombre>_<fecha>.log."""
+
     def __init__(self, nombre: str):
+        """Un archivo por escena y dia."""
         D_LOG.mkdir(exist_ok=True)
         self.archivo = D_LOG / f"escena_{nombre}_{dt.datetime.now():%Y%m%d}.log"
 
     def __call__(self, msg: str) -> None:
+        """Anota una linea. Si la consola no admite algun caracter, lo cambia por '?'."""
         linea = f"[{dt.datetime.now():%H:%M:%S}] {msg}"
         try:
             print(linea, flush=True)
@@ -100,6 +108,7 @@ class Registro:
 
 
 class BlenderError(RuntimeError):
+    """Blender no esta, tarda demasiado o su script ha fallado."""
     pass
 
 
@@ -107,6 +116,7 @@ class SelectorBlender:
     """Decide en cada paso si Blender corre en la ventana abierta (addon MCP) o sin interfaz, y lo apunta para el informe."""
 
     def __init__(self, cfg: dict, log=print):
+        """Lee de la configuracion el modo (auto, mcp o headless) y la direccion del addon."""
         b = cfg["blender"]
         self.modo = b.get("modo", "auto")
         if self.modo not in ("auto", "mcp", "headless"):
@@ -117,11 +127,13 @@ class SelectorBlender:
         self.resumen = {"modo": self.modo, "pasos_mcp": 0, "pasos_headless": 0, "avisos": []}
 
     def _aviso(self, t: str):
+        """Apunta para el informe por que no se usa la ventana abierta, sin repetirse."""
         if t not in self.resumen["avisos"]:
             self.resumen["avisos"].append(t)
             self.log(f"  Blender: {t}; sigo sin interfaz")
 
     def ejecutar(self, cfg: dict, script: Path, args, log_nombre: str, timeout: int) -> str:
+        """Ejecuta el script donde toque. Si la ventana abierta falla, lo repite sin interfaz y no insiste mas."""
         from puente_mcp import NoDisponible
         if self.modo != "headless" and not self.roto:
             try:
@@ -153,6 +165,7 @@ def blender(cfg: dict, script: Path, *args, log_nombre: str = "blender", timeout
 
 
 def _blender_headless(cfg: dict, script: Path, args, log_nombre: str, timeout: int) -> str:
+    """Ejecuta el script en un Blender nuevo sin ventana, con los ajustes de fabrica."""
     b = cfg["blender"]
     if not b["exe"] or not Path(b["exe"]).exists():
         raise BlenderError(f"no encuentro Blender ({b['exe'] or 'sin instalar'}); pon blender.exe en config.local.yaml")
@@ -174,9 +187,11 @@ class Turno:
     """Una sola corrida a la vez: dos se quitarian la memoria y el modelo de LM Studio. El cerrojo muere con el proceso."""
 
     def __init__(self, ruta: Path | None = None):
+        """`ruta` es el archivo que hace de cerrojo; por defecto, logs/en_marcha.lock."""
         self.ruta, self.fh = ruta or D_LOG / "en_marcha.lock", None
 
     def tomar(self) -> bool:
+        """True si el turno es nuestro; False si lo tiene otro proceso."""
         self.ruta.parent.mkdir(parents=True, exist_ok=True)
         self.fh = open(self.ruta, "a+")
         try:
@@ -194,6 +209,7 @@ class Turno:
             return False
 
     def soltar(self):
+        """Deja libre el turno. No pasa nada si no se tenia."""
         if self.fh:
             self.fh.close()
             self.fh = None

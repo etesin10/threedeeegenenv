@@ -28,9 +28,12 @@ OCUPADO = 3                                             # codigo de salida de es
 
 
 class Cola:
+    """Trabajos pendientes y acabados, y el hilo que los ejecuta de uno en uno."""
+
     def __init__(self, carpeta: Path = D_API, lanzador: list[str] | None = None, espera: float = 2.0,
                  entrada: Path = D_IN, salida: Path = D_OUT, turno: Path | None = None,
                  limpieza: list[str] | None = None):
+        """Todo se puede sustituir (carpetas, orden que lanza el pipeline, espera) para probar sin generar nada."""
         self.dir, self.espera, self.entrada, self.salida, self.turno = carpeta, espera, entrada, salida, turno
         self.lanzador = lanzador or [sys.executable, "-u", str(ROOT / "scripts" / "escena.py")]
         self.limpieza = limpieza or [sys.executable, "-u", str(ROOT / "scripts" / "api_procesos.py")]
@@ -54,14 +57,17 @@ class Cola:
         return _Sesion(bd)
 
     def _cambiar(self, id: str, solo_si: str | None = None, **c) -> bool:
+        """Actualiza columnas de un trabajo. Con `solo_si`, unicamente si sigue en ese estado; devuelve si cambio algo."""
         with self._bd() as bd:
             sql = f"UPDATE trabajos SET {', '.join(f'{k}=?' for k in c)} WHERE id=?" + (" AND estado=?" if solo_si else "")
             return bd.execute(sql, [*c.values(), id, *([solo_si] if solo_si else [])]).rowcount == 1
 
     def _fila(self, r) -> dict | None:
+        """Fila de SQLite -> diccionario con las opciones y los archivos ya leidos."""
         return {**dict(r), "opciones": json.loads(r["opciones"]), "archivos": json.loads(r["archivos"])} if r else None
 
     def encolar(self, nombre: str, opciones: dict, archivos: list[str]) -> dict:
+        """Apunta un trabajo nuevo al final de la cola y despierta al hilo."""
         id = uuid.uuid4().hex[:12]
         with self._bd() as bd:
             bd.execute("INSERT INTO trabajos (id, nombre, estado, opciones, archivos, creado) VALUES (?,?,?,?,?,?)",
@@ -70,14 +76,17 @@ class Cola:
         return self.ver(id)
 
     def ver(self, id: str) -> dict | None:
+        """Un trabajo por su id, o None."""
         with self._bd() as bd:
             return self._fila(bd.execute("SELECT * FROM trabajos WHERE id=?", (id,)).fetchone())
 
     def lista(self, limite: int = 50) -> list[dict]:
+        """Los ultimos trabajos, del mas nuevo al mas antiguo."""
         with self._bd() as bd:
             return [self._fila(r) for r in bd.execute("SELECT * FROM trabajos ORDER BY n DESC LIMIT ?", (limite,))]
 
     def posicion(self, t: dict) -> int:
+        """Puesto en la cola; 1 es el siguiente."""
         with self._bd() as bd:
             return 1 + bd.execute("SELECT COUNT(*) FROM trabajos WHERE estado='en_cola' AND n<?", (t["n"],)).fetchone()[0]
 
@@ -97,6 +106,7 @@ class Cola:
         return True
 
     def continuar(self, id: str) -> bool:
+        """Devuelve a la cola un trabajo en pausa. False si no lo estaba."""
         ok = self._cambiar(id, "pausado", estado="en_cola", continuar=1, fin=None)
         self._despierta.set()
         return ok
@@ -109,6 +119,7 @@ class Cola:
 
     # -------------------------------------------------------------- lo que deja el pipeline
     def registro(self, t: dict) -> Path:
+        """Archivo donde va lo que escribe el pipeline por pantalla."""
         return self.dir / f"{t['id']}.log"
 
     def informe(self, t: dict) -> dict:
@@ -122,6 +133,7 @@ class Cola:
         return {}
 
     def etapa(self, t: dict) -> str | None:
+        """Ultima etapa que anuncia el registro, o None si aun no ha empezado."""
         try:
             e = RE_ETAPA.findall(self.registro(t).read_text(encoding="utf-8", errors="replace").replace("\r", ""))
         except OSError:
@@ -160,11 +172,13 @@ class Cola:
         return ok
 
     def orden(self, t: dict) -> list[str]:
+        """Linea de comandos con la que se ejecuta el trabajo."""
         o = t["opciones"]
         r = [*self.lanzador, "--escena", t["nombre"], "--llm", o["llm"], "--revision", o["revision"], "--blender", o["blender"]]
         return r + (["--continuar"] if t["continuar"] else [])
 
     def _ejecutar(self, t: dict) -> None:
+        """Lanza el pipeline, lo vigila hasta que acaba y apunta como ha terminado."""
         with self._cerrojo:
             if self._parar.is_set() or not self._cambiar(t["id"], "en_cola", estado="ejecutando", inicio=time.time(), fin=None, error=None, motivo=None):
                 return                                  # se cierra la API, o lo cancelaron justo ahora
@@ -196,6 +210,7 @@ class Cola:
                 self._cerrar(t, a.p.returncode)
 
     def _interrumpir(self, t: dict) -> None:
+        """Marca el trabajo como interrumpido y apunta en que etapa estaba."""
         e = self.etapa(t)
         self._cambiar(t["id"], "ejecutando", estado="interrumpido", fin=time.time(),
                       motivo="se cerro la API" + (f" durante '{e}'" if e else "") + "; usa /reintentar para seguir")
@@ -207,6 +222,7 @@ class Cola:
                              env={**os.environ, "PYTHONIOENCODING": "utf-8"}, **OCULTO)
 
     def _cortar(self) -> None:
+        """Para la escena en marcha con todos sus procesos. Si ya habia terminado, la da por buena."""
         with self._cerrojo:
             if not self._marcha:
                 return
@@ -231,6 +247,7 @@ class Cola:
                 self._limpiar()
 
     def _bucle(self) -> None:
+        """Hilo de la cola: coge el primero, lo ejecuta y vuelve a mirar, hasta que se llame a parar()."""
         while not self._parar.is_set():
             self._despierta.clear()
             with self._bd() as bd:
@@ -246,6 +263,7 @@ class Cola:
             self._despierta.wait(self.espera)
 
     def arrancar(self) -> None:
+        """Recoge lo que dejo a medias la vez anterior y pone en marcha el hilo."""
         self._parar.clear()
         self._recoger()
         self._hilo = threading.Thread(target=self._bucle, name="cola", daemon=True)

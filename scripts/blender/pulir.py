@@ -19,38 +19,14 @@ sys.path.insert(0, str(Path(__file__).parent))
 import util  # noqa: E402
 
 
-def _bsdf(m):
-    return m.node_tree and next((n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
-
-
-def _imagen(s):
-    """Imagen que alimenta una entrada (saltando separadores y mezclas)."""
-    n = s.links[0].from_node if s and s.links else None
-    while n is not None and n.type != "TEX_IMAGE":
-        e = next((i for i in n.inputs if i.links), None)
-        n = e.links[0].from_node if e else None
-    return n.image if n else None
-
-
-def _leer(im):
-    px = np.empty(len(im.pixels), np.float32)
-    im.pixels.foreach_get(px)
-    return px.reshape(im.size[1], im.size[0], 4)
-
-
-def _guardar(im, px):
-    im.pixels.foreach_set(px.ravel())
-    im.update()
-    im.pack()
-
-
 def metal(o):
+    """Corrige los mapas de TRELLIS: lo cromado pasa a metal gris neutro, y lo que tiene color deja de ser metal."""
     for m in o.data.materials:
-        b = _bsdf(m)
-        ib, im = b and _imagen(b.inputs["Base Color"]), b and _imagen(b.inputs["Metallic"])
+        b = util.bsdf(m)
+        ib, im = b and util.imagen_de(b.inputs["Base Color"]), b and util.imagen_de(b.inputs["Metallic"])
         if not ib or not im or tuple(ib.size) != tuple(im.size):
             continue
-        C, M = _leer(ib), _leer(im)
+        C, M = util.leer_pixeles(ib), util.leer_pixeles(im)
         mx = C[..., :3].max(-1)
         sat = (mx - C[..., :3].min(-1)) / np.maximum(mx, .02)
         met = M[..., 2]
@@ -61,14 +37,14 @@ def metal(o):
         C[..., :3] += cromo[..., None] * (gris - C[..., :3])
         M[..., 2] = np.where(sat > .36, 0, met * (1 - cromo) + cromo)
         M[..., 1] = np.where(cromo > .5, np.minimum(M[..., 1], .28), M[..., 1])
-        _guardar(ib, C)
-        _guardar(im, M)
+        util.guardar_pixeles(ib, C)
+        util.guardar_pixeles(im, M)
         print(f"  metal neutro en el {cromo.mean():.0%} de la textura")
 
 
 def _perfil(V, n=48):
     """Radio por alturas y lo redonda que es cada rodaja."""
-    h, c = V[:, 2].max(), None
+    h = V[:, 2].max()
     cortes = np.linspace(0, h, n + 1)
     c = np.median(V[V[:, 2] < .3 * h][:, :2], 0)
     r, red = np.zeros(n), np.zeros(n)
@@ -83,6 +59,7 @@ def _perfil(V, n=48):
 
 
 def jarron(o):
+    """Sustituye la parte baja por un jarron de vidrio torneado con tallos. Devuelve las piezas, o None si no distingue el borde."""
     V = np.empty(len(o.data.vertices) * 3)
     o.data.vertices.foreach_get("co", V)
     V = V.reshape(-1, 3)
@@ -122,7 +99,7 @@ def jarron(o):
     piezas = [_nueva("vidrio_jarron", vs, fs, {"color": [.93, .97, .96], "rug": .02, "transmision": 1.0})]
     vs, fs, rng = [], [], np.random.default_rng(3)         # tallos: se cruzan en el cuello y se abren abajo
     cuello = float(np.interp(z, zs, rs)) - 2 * g
-    for s in range(6):
+    for _ in range(6):
         a0, a1 = rng.uniform(0, 6.28), rng.uniform(0, 6.28)
         p0 = np.array([c[0] + .6 * cuello * math.cos(a0), c[1] + .6 * cuello * math.sin(a0), base + z + .01])
         rb = max(.55 * rs[2], .004)
@@ -140,6 +117,7 @@ def jarron(o):
 
 
 def _nueva(nombre, vs, fs, mat):
+    """Objeto nuevo con su material, sin vertices repetidos y con las caras hacia fuera."""
     me = bpy.data.meshes.new(nombre)
     me.from_pydata(vs, [], fs)
     me.uv_layers.new(name="UVMap")
@@ -167,7 +145,7 @@ def pantalla(o):
     z0 = float(np.percentile(altas[altas > .35 * h], 2)) if (altas > .35 * h).any() else .55 * h
     b = o.data.materials[0].copy()
     b.name = o.data.materials[0].name + "_pantalla"
-    n = _bsdf(b)
+    n = util.bsdf(b)
     L = b.node_tree.links
     if n.inputs["Base Color"].links:
         L.new(n.inputs["Base Color"].links[0].from_socket, n.inputs["Emission Color"])
@@ -202,12 +180,6 @@ for t in json.loads(Path(sys.argv[sys.argv.index("--") + 1]).read_text(encoding=
         if r:
             o = util.unir([o, *r], f"SM_{t['nombre']}")
     util.exportar([o], glb)
-    d = glb.parent / "texturas"
-    d.mkdir(exist_ok=True)
-    for im in bpy.data.images:
-        if im.size[0]:
-            im.filepath_raw = str(d / f"T_{t['nombre']}_{''.join(ch if ch.isalnum() else '_' for ch in im.name)}.png")
-            im.file_format = "PNG"
-            im.save()
+    util.guardar_texturas(glb.parent / "texturas", t["nombre"])
     util.exportar([o], None, t["fbx"])
 print("PULIDO")

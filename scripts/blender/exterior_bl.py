@@ -7,6 +7,9 @@ from mathutils import Matrix, Vector
 
 import plantillas as pl
 
+PLANTA = 3.3                # altura entre forjados
+
+
 def suave(a, r):
     """Media movil repetida (Blender no trae scipy)."""
     for _ in range(2):
@@ -17,10 +20,8 @@ def suave(a, r):
     return a
 
 
-PLANTA = 3.3                # altura entre forjados
-
-
 def _malla(nombre, V, F, uv=None):
+    """Objeto nuevo a partir de vertices y caras. `uv`, si se da, es una coordenada por vertice."""
     me = bpy.data.meshes.new(nombre)
     me.from_pydata([tuple(map(float, v)) for v in V], [], [tuple(map(int, f)) for f in F])
     if uv is not None:
@@ -93,6 +94,7 @@ def _prisma_techo(u0, u1, d0, d1, zinf, zsup, hueco):
 
 
 def edificios(E, arq, poner, mats, cajas):
+    """Muros partidos alrededor de sus huecos, interior, ventanas y tejado de cada edificio. Los lejanos, con su foto."""
     for b in E["exterior"]["edificios"]:
         for k, y in enumerate(b["volumenes"]):
             M, pf, G = _local(y), np.array(y["perfil"]), .3
@@ -143,7 +145,7 @@ def _fondo(y, nom, arq, poner, M, base, pf, cajas, mats, mat):
     u0, u1, zmin, zmax = y["u0"], y["u1"], 0.0, float(pf[:, 1].max())
     for i, ((a, za), (c, zc)) in enumerate(zip(pf, pf[1:])):
         V = [(a, 0, base), (c, 0, base), (c, 0, zc), (a, 0, za)]
-        uv = [((v[0] - u0) / (u1 - u0), (v[2] - zmin) / (zmax - zmin)) for v in V]
+        uv = [((v[0] - u0) / (u1 - u0), (v[2] - zmin) / max(zmax - zmin, .1)) for v in V]
         arq(poner(_malla("f", V, [(0, 1, 2, 3)], uv), M), f"{nom}_foto{i}", mat if mat in mats else "fondo_ed")
     z = float(pf[:, 1].min())
     arq(poner(pl.caja(u0, u1, .02, y["fondo"], base, z, "fondo_ed", 0), M), f"{nom}_caja", "fondo_ed")
@@ -153,6 +155,7 @@ def _modulo(h, nom, arq, poner, M, G, cajas):
     """Ventana, puerta acristalada o porton, a medida del hueco."""
     u0, u1, z0, z1 = h["u0"], h["u1"], h["z0"], h["z1"]
     f, w, alto = .06, u1 - u0, z1 - z0
+
     def c(a, b, d0, d1, za, zb, mat, n):
         arq(poner(pl.caja(a, b, d0, d1, za, zb, "a", .004), M), f"{nom}_{n}", mat)
     for n, (a, b, za, zb) in enumerate(((u0, u0 + f, z0, z1), (u1 - f, u1, z0, z1), (u0 + f, u1 - f, z0, z0 + f), (u0 + f, u1 - f, z1 - f, z1))):

@@ -14,10 +14,12 @@ from mathutils import Vector
 
 # ---------------------------------------------------------------- primitivas
 def _mat(nombre):
+    """Material con ese nombre; lo crea si no existe. Aqui solo importa el nombre: el aspecto se decide despues."""
     return bpy.data.materials.get(nombre) or bpy.data.materials.new(nombre)
 
 
 def _obj(bm, hueco, suave=True):
+    """Convierte un bmesh en objeto de la escena, con el material de su hueco."""
     me = bpy.data.meshes.new(hueco)
     bm.normal_update()
     bm.to_mesh(me)
@@ -32,6 +34,7 @@ def _obj(bm, hueco, suave=True):
 
 
 def caja(x0, x1, y0, y1, z0, z1, hueco, bisel=0.003, seg=2):
+    """Caja entre dos esquinas, con los cantos redondeados (`bisel` en metros; 0 = cantos vivos)."""
     bm = bmesh.new()
     bmesh.ops.create_cube(bm, size=1)
     s = (x1 - x0, y1 - y0, z1 - z0)
@@ -97,6 +100,7 @@ def tubo(puntos, r, hueco, seg=12, sub=8, cerrado=False):
 
 
 def anillo(x, y, z, R, r, hueco, seg=40):
+    """Aro horizontal de radio `R` y grosor `r`."""
     return tubo([(x + R * math.cos(a), y + R * math.sin(a), z) for a in (2 * math.pi * i / 10 for i in range(10))],
                 r, hueco, seg=8, sub=4, cerrado=True)
 
@@ -129,6 +133,7 @@ def contorno_redondo(w, d, r, n=10):
 
 
 def losa(contorno, z0, z1, hueco, bisel=0.003):
+    """Pieza plana a partir de un contorno cerrado [(x, y)...], entre las alturas z0 y z1."""
     bm = bmesh.new()
     cara = bm.faces.new([bm.verts.new((x, y, z0)) for x, y in contorno])
     r = bmesh.ops.extrude_face_region(bm, geom=[cara])
@@ -217,6 +222,7 @@ def armario(w, d, h, p):
 
 
 def estanteria(w, d, h, p):
+    """Estanteria abierta con trasera. p: baldas (numero), libros (bool)."""
     n, g = max(2, int(p.get("baldas", round(h / .34)))), .022
     azar = random.Random(7)
     o = [caja(-w / 2, -w / 2 + g, -d / 2, d / 2, 0, h, "cuerpo"), caja(w / 2 - g, w / 2, -d / 2, d / 2, 0, h, "cuerpo"),
@@ -345,6 +351,7 @@ def nevera(w, d, h, p):
 
 
 def campana(w, d, h, p):
+    """Campana extractora de frente inclinado, con rejilla y botones."""
     f, b = -d / 2, d / 2
     lab = min(.05, h * .4)
     o = [prisma([(b, 0.012), (f + .02, .012), (f, .02), (f, lab), (f + d * .20, h), (b, h)], -w / 2, w / 2, "cuerpo", .003),
@@ -352,6 +359,7 @@ def campana(w, d, h, p):
     # rejilla y panel sobre el frente inclinado
     dy, dz = d * .20, h - lab
     n = Vector((0, -dz, dy)).normalized()
+
     def en(t):
         return f + dy * t, lab + dz * t
     for i in range(5):
@@ -365,6 +373,7 @@ def campana(w, d, h, p):
 
 
 def puerta(w, d, h, p):
+    """Puerta de paso con marco, dos cuarterones y pomo."""
     o = [caja(-w / 2 - .07, -w / 2, -d / 2, d / 2, 0, h + .07, "marco"), caja(w / 2, w / 2 + .07, -d / 2, d / 2, 0, h + .07, "marco"),
          caja(-w / 2, w / 2, -d / 2, d / 2, h, h + .07, "marco"), caja(-w / 2 + .003, w / 2 - .003, -.015, .025, .005, h - .003, "cuerpo")]
     for za, zb in ((.12, h * .42), (h * .48, h - .12)):
@@ -374,6 +383,7 @@ def puerta(w, d, h, p):
 
 
 def enchufe(w, d, h, p):
+    """Placa de enchufe doble para la pared."""
     w, h, g = max(w, .07), max(h, .115), .006
     o = [caja(-w / 2, w / 2, -g, 0, 0, h, "cuerpo", .0025, 3)]
     for z in (h * .30, h * .70):
@@ -436,6 +446,7 @@ def tela(w, d, h, p):
 
 
 def generica(w, d, h, p):
+    """Caja redondeada: ultimo recurso para lo que no se ha podido generar."""
     return [caja(-w / 2, w / 2, -d / 2, d / 2, 0, h, "cuerpo", min(w, d, h) * .04, 3)]
 
 

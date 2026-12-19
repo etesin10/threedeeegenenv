@@ -11,6 +11,7 @@ import materiales as mt
 
 
 def lado_a_lado(ref: Path, render: Path, dst: Path, superponer=False) -> Path:
+    """Imagen con la foto y el render juntos; con `superponer`, tambien la mezcla de los dos."""
     a, b = Image.open(ref).convert("RGB"), Image.open(render).convert("RGB")
     b = b.resize(a.size, Image.LANCZOS)
     vs = [a, b] + ([Image.blend(a, b, .5)] if superponer else [])
@@ -25,12 +26,14 @@ def lado_a_lado(ref: Path, render: Path, dst: Path, superponer=False) -> Path:
 
 
 def leer_ids(ruta: Path, tam) -> np.ndarray:
+    """ids.png (un color plano por objeto) -> matriz con el numero de objeto de cada pixel; 0 es el fondo."""
     a = np.asarray(Image.open(ruta).convert("RGB").resize(tam, Image.NEAREST)).astype(float)
     d = np.rint(a / 255 * 15).astype(int)
     return d[..., 0] + 16 * d[..., 1] + 256 * d[..., 2]
 
 
 def _sat(a: np.ndarray) -> np.ndarray:
+    """Saturacion (0..1) de cada pixel."""
     return (a.max(-1) - a.min(-1)) / np.maximum(a.max(-1), .02)
 
 
@@ -113,6 +116,7 @@ def resolver_luces(capas: dict[str, np.ndarray], foto: np.ndarray, zonas: list[t
 
 
 def igualar_luces(c, e: dict, r: dict, ids: dict) -> dict[str, float]:
+    """Ajusta en `e['luz']` la fuerza de cada grupo de luz, con las imagenes por grupo que deja montar_escena.py."""
     z = np.load(c.tmp / "luces.npz")
     capas = {k: z[k] for k in z.files}
     h, w = next(iter(capas.values())).shape[:2]
@@ -190,6 +194,7 @@ def _factor(q) -> np.ndarray:
 
 
 def _escalar(c, m: dict | None, f, d: Path):
+    """Multiplica por `f` el color de un material de arquitectura, textura incluida."""
     if not m:
         return
     m["color"] = mt.a_srgb(mt.a_lineal(m["color"][:3]) * f).tolist()

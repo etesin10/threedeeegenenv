@@ -94,6 +94,7 @@ class Vista:
     """Foto + puntos en el marco de la escena, con la altura del terreno z(y)."""
 
     def __init__(self, P, f, marco, img):
+        """P: mapa de puntos de la foto; f: focal en pixeles; marco: ejes y posicion de la camara."""
         self.H, self.W = P.shape[:2]
         self.f, self.marco, self.img = f, marco, img
         self.Q, self.N = geo.a_habitacion(P, marco), geo.normales(P) @ marco["R"].T
@@ -116,6 +117,7 @@ class Vista:
             self.perfil = np.column_stack([ys, np.where(np.abs(zs) < .05, 0, zs)])
 
     def z(self, y):
+        """Altura del terreno a la distancia `y`."""
         return np.interp(y, self.perfil[:, 0], self.perfil[:, 1])
 
     def al_suelo(self, u, v) -> np.ndarray:
@@ -130,6 +132,7 @@ class Vista:
 
 
 def construir(P: np.ndarray, f: float, dets: list[dict], cfg: dict, img: np.ndarray, log=print) -> dict:
+    """Mapa de puntos + detecciones -> descripcion del exterior (escena.json): terreno, edificios, losas y objetos."""
     H, W = P.shape[:2]
 
     def union(*ts):
@@ -234,6 +237,7 @@ def _pix(m, v, eje, plano):
 
 
 def _volumen(v, me, cara, eje, sg, plano, tol, principal):
+    """Un plano de fachada -> cuerpo del edificio: de u0 a u1, con el perfil de su borde superior. None si es muy pequeno."""
     s = me & (np.abs(np.nan_to_num(v.Q[..., eje], nan=1e9) - plano) < tol) & (v.N[..., eje] * sg > .5)
     s = ndimage.binary_opening(s, iterations=1)
     if s.sum() < 100:
@@ -271,6 +275,7 @@ def _simplificar(p, tol):
 
 
 def _solape(a, b):
+    """Parte del hueco menor que tapa el otro (0 si estan en fachadas distintas)."""
     if a["vol"] != b["vol"]:
         return 0
     i = max(0, min(a["u1"], b["u1"]) - max(a["u0"], b["u0"])) * max(0, min(a["z1"], b["z1"]) - max(a["z0"], b["z0"]))
@@ -345,6 +350,7 @@ def _segmentos(y, v, mm, huecos):
 
 # ------------------------------------------------------------------ objetos sueltos
 def _objetos(dets, v: Vista, edificios) -> list[dict]:
+    """Coloca lo que hay suelto sobre el terreno (coches, plantas, rocas, postes...) y reparte los modelos."""
     objs = []
     muros = [y for b in edificios for y in b["volumenes"] if b["principal"] and y["cara"] == "frente"]
     for d in dets:
@@ -379,6 +385,7 @@ def _objetos(dets, v: Vista, edificios) -> list[dict]:
 
 
 def _planta(base, o, v, m, q, yc, p, ancho, alto, col):
+    """Un arbol es una instancia; una masa de arbustos se llena con varias plantas iguales."""
     if alto < .12 or ancho < .1:
         return []
     t, b = o["tipo"], _borde(base["bbox"], v.W, v.H)
@@ -430,6 +437,7 @@ def _hoja_fina(img, m) -> bool:
 
 
 def _roca(base, o, v, m, q, yc, p, ancho, alto, col):
+    """Una roca medida por su silueta."""
     if ancho < .15:
         return []
     return [{**base, "pos": [float((p[0, 0] + p[1, 0]) / 2), yc + .3 * ancho, 0.0],
@@ -437,6 +445,7 @@ def _roca(base, o, v, m, q, yc, p, ancho, alto, col):
 
 
 def _poste(base, o, v, m, q, yc, p, ancho, alto, col):
+    """Una senal: el ancho sale de su placa, no del poste."""
     if not .8 < alto < 5:
         return []
     y0, y1 = base["bbox"][1], base["bbox"][3]
@@ -454,6 +463,7 @@ def _extra(base, o, v, m, q, yc, p, ancho, alto, col):
 
 
 def _coche(base, o, v, m, q, yc, p, ancho, alto, col):
+    """Un coche a tamano real de su tipo, con el color de pintura que se ve."""
     cen = np.median(q, 0)[:2]
     x0, y0, x1, y1 = base["bbox"]
     d = v.f * o["medidas_cm"][2] / 100 / max(y1 - y0, 1)

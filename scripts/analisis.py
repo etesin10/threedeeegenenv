@@ -30,6 +30,7 @@ Formato:
 
 
 def tipo_de(texto: str) -> str | None:
+    """Tipo del catalogo que nombra un texto (gana la palabra mas larga), o None si no conoce ninguno."""
     t = " " + texto.lower().replace("_", " ") + " "
     mejor, largo = None, 0
     for tipo, c in CATALOGO.items():
@@ -42,6 +43,7 @@ def tipo_de(texto: str) -> str | None:
 
 
 def _entrada(tipo: str | None, nombre: str, consulta: str, o: dict) -> dict:
+    """Ficha completa de un tipo de objeto: lo que dice el LLM o el usuario, corregido y completado con el catalogo."""
     c = CATALOGO.get(tipo, {})
     try:
         med = [max(0.2, float(x)) for x in o["medidas_cm"]][:3]
@@ -119,6 +121,7 @@ def vocabulario() -> list[dict]:
 
 
 def analizar(cerebro, imagenes: list[Path], carpeta: Path, log, solo_texto: bool = False) -> dict:
+    """Inventario de la escena: lista de tipos de objeto que buscar, de donde sale (`fuente`) y si el lugar es interior o exterior."""
     p = carpeta / "notas.txt"
     notas = p.read_text(encoding="utf-8", errors="ignore").strip() if p.exists() else ""
     manual = leer_json(carpeta / "objetos.json")

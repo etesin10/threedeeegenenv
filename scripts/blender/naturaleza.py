@@ -3,8 +3,6 @@ Unreal la reciba tal cual y sirva para Nanite. Misma convencion que plantillas.p
 
 Huecos de material: hoja0..2 (tres tonos de la misma planta), flor, corteza, interior (nucleo oscuro), cuerpo.
 """
-import math
-
 import bpy
 import numpy as np
 
@@ -34,6 +32,7 @@ def _malla(nombre, V, F, hueco):
 
 
 def _unit(v):
+    """Vectores de longitud 1."""
     return v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-9)
 
 
@@ -170,7 +169,7 @@ def conifera(w, d, h, p):
     R, z0 = (w + d) / 4, h * p.get("tronco", .04)
     segs = [((0, 0, 0), (0, 0, h * .97), max(.05, h * .014), .008)]
     PP, DD, NN, LL = [], [], [], []
-    z, nivel = z0, 0
+    z = z0
     while z < h * .985:
         t = (z - z0) / (h - z0)
         L0 = R * (1 - t) ** 1.05 * (.78 + .22 * min(1, t * 12))
@@ -200,7 +199,6 @@ def conifera(w, d, h, p):
                     DD.append(d1[v] + [0, 0, -.12 * j])
                     NN.append(np.tile([0, 0, 1.0], (v.sum(), 1)) + rng.normal(size=(v.sum(), 3)) * .7)
                     LL.append(np.full(v.sum(), .235))
-        nivel += 1
         z += h * (.026 - .010 * t)
     PP, DD, NN, LL = (np.concatenate(x) for x in (PP, DD, NN, LL))
     tope = int(p.get("max_hojas", 42000))

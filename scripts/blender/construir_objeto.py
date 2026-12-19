@@ -1,7 +1,7 @@
 """Construye un objeto y lo exporta:  blender -b -P construir_objeto.py -- espec.json
 
 espec: {nombre, salida, medidas:[w,d,h], plantilla|codigo, params, materiales:{hueco: espec}, render: bool}
-codigo: ruta a un .py (ya validado por modelador.py) con la funcion construir(w, d, h) -> lista de objetos.
+codigo: ruta a un .py (ya validado por objetos.validar_codigo) con la funcion construir(w, d, h) -> lista de objetos.
 Varias especificaciones a la vez: {"lote": [espec, ...]} (un solo arranque de Blender).
 """
 import json
@@ -18,6 +18,7 @@ POR_DEFECTO = {"color": [.6, .6, .6], "rug": .5}
 
 
 def construir(e):
+    """Construye un objeto segun su especificacion `e`, le pone UV y materiales, y lo exporta con su stats.json y su imagen."""
     s = util.vaciar()
     nombre, dst = e["nombre"], Path(e["salida"])
     dst.mkdir(parents=True, exist_ok=True)

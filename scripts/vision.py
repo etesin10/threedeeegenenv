@@ -7,8 +7,11 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from comfy_client import ComfyError
+
 
 def wf_segmentar(cfg: dict, imagen: str, etiquetas: list[tuple[str, int]], prefijo: str, umbral: float) -> tuple[dict, dict]:
+    """Workflow de ComfyUI que busca cada etiqueta con SAM 3. Devuelve (nodos, {etiqueta: (mascaras, cajas)})."""
     from workflows import G
     g = G()
     ck = g.add("CheckpointLoaderSimple", ckpt_name=cfg["vision"]["sam3"])
@@ -37,12 +40,14 @@ def segmentar(comfy, cfg: dict, imagen: Path, etiquetas: list[tuple[str, int]], 
         # SaveImage falla con un lote vacio de mascaras: se tolera etiqueta a etiqueta
         try:
             res = _segmentar_lote(comfy, cfg, up, lote, umbral)
-        except Exception:
+        except ComfyError:
+            if not comfy.alive():
+                raise                                  # no es una etiqueta: es ComfyUI entero
             res = {}
             for i, e in enumerate(lote):
                 try:
                     res[i] = _segmentar_lote(comfy, cfg, up, [e], umbral)[0]
-                except Exception:
+                except ComfyError:
                     res[i] = []
         for i, dets in res.items():
             for j, (caja, ruta) in enumerate(dets):
@@ -59,6 +64,7 @@ def segmentar(comfy, cfg: dict, imagen: Path, etiquetas: list[tuple[str, int]], 
 
 
 def _segmentar_lote(comfy, cfg, up, lote, umbral) -> dict:
+    """Ejecuta una tanda de etiquetas: {numero de etiqueta: [(caja, archivo de mascara)]}."""
     wf, nodos = wf_segmentar(cfg, up, lote, "escenas3d/seg", umbral)
     out = comfy.run(wf, 900)
     res = {}

@@ -41,6 +41,7 @@ LOCALES = ("127.0.0.1", "localhost")
 
 # ------------------------------------------------------------------ contrato
 class Estado(str, Enum):
+    """Situacion de un trabajo. De `pausado` se sale con /continuar; de `interrumpido` y `error`, con /reintentar."""
     en_cola = "en_cola"
     ejecutando = "ejecutando"
     pausado = "pausado"
@@ -51,23 +52,27 @@ class Estado(str, Enum):
 
 
 class Revision(str, Enum):
+    """`pausas` detiene la escena en maqueta, objetos y revisar hasta que se pida seguir."""
     nunca = "nunca"
     pausas = "pausas"
 
 
 class ModoBlender(str, Enum):
+    """Donde se monta la escena: la ventana abierta con el addon MCP o Blender sin interfaz."""
     auto = "auto"
     mcp = "mcp"
     headless = "headless"
 
 
 class Opciones(BaseModel):
+    """Como se ejecuta el trabajo, ya validado."""
     llm: str
     revision: Revision = Revision.nunca
     blender: ModoBlender = ModoBlender.auto
 
 
 class Trabajo(BaseModel):
+    """Ficha de un trabajo: la respuesta de casi todos los endpoints."""
     id: str
     nombre: str = Field(description="Carpeta en 01_entrada y en salida")
     estado: Estado
@@ -87,12 +92,14 @@ class Trabajo(BaseModel):
 
 
 class Archivo(BaseModel):
+    """Un archivo del resultado y la direccion para descargarlo."""
     ruta: str
     bytes: int
     url: str
 
 
 class Resultado(BaseModel):
+    """Todo lo que entrega una escena."""
     id: str
     nombre: str
     estado: Estado
@@ -101,6 +108,7 @@ class Resultado(BaseModel):
 
 
 class Salud(BaseModel):
+    """Que servicios responden ahora mismo en este PC."""
     ok: bool = Field(description="Hay lo imprescindible para empezar una escena")
     comfyui: bool = Field(description="Si es falso no pasa nada: el pipeline lo arranca")
     lmstudio: bool = Field(description="Hace falta para llm=lmstudio")
@@ -112,19 +120,23 @@ class Salud(BaseModel):
 
 
 class Mensaje(BaseModel):
+    """Cuerpo de los errores, y de las respuestas que solo confirman."""
     detail: str
 
 
 def _errores(**x) -> dict:
+    """Documenta los codigos de error de un endpoint en Swagger: _errores(e404="No existe")."""
     return {int(k[1:]): {"model": Mensaje, "description": v} for k, v in x.items()}
 
 
 # ------------------------------------------------------------------ ayudas
 def _hora(t: float | None) -> dt.datetime | None:
+    """Segundos de reloj -> fecha con zona horaria."""
     return dt.datetime.fromtimestamp(t).astimezone() if t else None
 
 
 def _responde(host: str, puerto: int) -> bool:
+    """Hay algo escuchando en ese puerto."""
     try:
         with socket.create_connection((host, puerto), .5):
             return True
@@ -133,6 +145,7 @@ def _responde(host: str, puerto: int) -> bool:
 
 
 def _http(url: str) -> bool:
+    """La direccion contesta bien en menos de 2 segundos."""
     try:
         return requests.get(url, timeout=2).ok
     except requests.RequestException:
@@ -159,6 +172,7 @@ def leer_foto(f: UploadFile) -> tuple[bytes, str]:
 
 
 def validar_llm(llm: str | None, permitir_pago: bool, cfg: dict) -> str:
+    """Proveedor que se usara. Rechaza los que no existen, los de pago sin permiso expreso y los que no tienen su clave."""
     provs = cfg["llm"]["proveedores"]
     llm = (llm or cfg["llm"]["proveedor"]).strip().lower()
     if llm == "ninguno":
@@ -183,6 +197,7 @@ def archivos_de(salida: Path) -> dict[str, Path]:
 
 # ------------------------------------------------------------------ servicio
 def crear_app(cola: Cola | None = None, cfg: dict | None = None) -> FastAPI:
+    """Construye la aplicacion FastAPI. `cola` y `cfg` se pueden pasar hechos, que es lo que hacen los tests."""
     cola, cfg = cola or Cola(), cfg or cargar_config()
 
     @asynccontextmanager
@@ -211,12 +226,14 @@ def crear_app(cola: Cola | None = None, cfg: dict | None = None) -> FastAPI:
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=[*LOCALES])
 
     def buscar(id: str) -> dict:
+        """El trabajo con ese id, o error 404."""
         t = cola.ver(id)
         if not t:
             raise HTTPException(404, f"no existe el trabajo '{id}'")
         return t
 
     def ficha(t: dict) -> Trabajo:
+        """Fila de la base de datos + informe del pipeline -> respuesta publica."""
         i = cola.informe(t) if t["estado"] != "en_cola" else {}
         u = f"/escenas/{t['id']}"
         enlaces = {"estado": u, "registro": f"{u}/registro"}
@@ -247,6 +264,7 @@ def crear_app(cola: Cola | None = None, cfg: dict | None = None) -> FastAPI:
         revision: Annotated[Revision, Form(description="pausas: se detiene en maqueta, objetos y revisar hasta que llames a /continuar")] = Revision.nunca,
         blender: Annotated[ModoBlender, Form(description="auto: en tu Blender abierto si se puede; headless: siempre sin ventana")] = ModoBlender.auto,
     ):
+        """Guarda la entrada, la pone en la cola y responde enseguida con el id. La escena se genera despues."""
         fotos, texto, notas = fotos or [], (texto or "").strip(), (notas or "").strip()
         if bool(fotos) == bool(texto):
             raise HTTPException(422, "envia fotos o texto: uno de los dos, y solo uno (para indicaciones junto a una foto usa 'notas')")
@@ -289,15 +307,18 @@ def crear_app(cola: Cola | None = None, cfg: dict | None = None) -> FastAPI:
 
     @app.get("/escenas", response_model=list[Trabajo], tags=["escenas"], summary="Ultimos trabajos")
     def lista(limite: int = 50):
+        """Del mas nuevo al mas antiguo."""
         return [ficha(t) for t in cola.lista(max(1, min(limite, 500)))]
 
     @app.get("/escenas/{id}", response_model=Trabajo, tags=["escenas"], summary="Estado de un trabajo", responses=_errores(e404="No existe"))
     def estado(id: str):
+        """Estado, etapa en marcha, tiempos y nota. Es lo que hay que consultar mientras se espera."""
         return ficha(buscar(id))
 
     @app.delete("/escenas/{id}", response_model=Trabajo, tags=["escenas"], summary="Cancelar un trabajo que sigue en cola",
                 responses=_errores(e404="No existe", e409="Ya empezo o ya acabo"))
     def cancelar(id: str):
+        """Lo que ya esta en marcha no se cancela aqui: para cortarlo, /apagar."""
         if not cola.cancelar(buscar(id)["id"]):
             raise HTTPException(409, f"solo se cancela lo que esta en cola; este trabajo esta '{buscar(id)['estado']}'")
         return ficha(buscar(id))
@@ -305,6 +326,7 @@ def crear_app(cola: Cola | None = None, cfg: dict | None = None) -> FastAPI:
     @app.post("/escenas/{id}/continuar", status_code=202, response_model=Trabajo, tags=["escenas"], summary="Seguir tras una pausa (revision=pausas)",
               responses=_errores(e404="No existe", e409="No esta en pausa"))
     def continuar(id: str):
+        """La escena vuelve a la cola y sigue en la etapa siguiente a la pausa."""
         if not cola.continuar(buscar(id)["id"]):
             raise HTTPException(409, f"el trabajo no esta en pausa; esta '{buscar(id)['estado']}'")
         return ficha(buscar(id))
@@ -313,6 +335,7 @@ def crear_app(cola: Cola | None = None, cfg: dict | None = None) -> FastAPI:
               summary="Seguir un trabajo interrumpido o con error, desde su ultima etapa completa",
               responses=_errores(e404="No existe", e409="No esta interrumpido ni con error"))
     def reintentar(id: str):
+        """Repite solo lo que faltaba; los modelos ya generados se aprovechan."""
         if not cola.reintentar(buscar(id)["id"]):
             raise HTTPException(409, f"solo se reintenta lo interrumpido o con error; este trabajo esta '{buscar(id)['estado']}'")
         return ficha(buscar(id))
@@ -320,12 +343,14 @@ def crear_app(cola: Cola | None = None, cfg: dict | None = None) -> FastAPI:
     @app.get("/escenas/{id}/registro", tags=["escenas"], summary="Registro completo del pipeline", response_class=FileResponse,
              responses=_errores(e404="No existe, o aun no ha empezado"))
     def registro(id: str):
+        """Todo lo que el pipeline ha escrito por pantalla."""
         f = cola.registro(buscar(id))
         if not f.exists():
             raise HTTPException(404, "todavia no ha empezado")
         return FileResponse(f, media_type="text/plain; charset=utf-8")
 
     def entregables(id: str) -> tuple[dict, dict[str, Path]]:
+        """(trabajo, archivos descargables), o error 409 si todavia no hay nada que entregar."""
         t = buscar(id)
         if t["estado"] not in CON_ARCHIVOS:
             raise HTTPException(409, f"todavia no hay resultado: el trabajo esta '{t['estado']}'")
@@ -334,6 +359,7 @@ def crear_app(cola: Cola | None = None, cfg: dict | None = None) -> FastAPI:
     @app.get("/escenas/{id}/resultado", response_model=Resultado, tags=["resultado"], summary="Archivos de la escena",
              responses=_errores(e404="No existe", e409="Aun no ha terminado"))
     def resultado(id: str):
+        """Lista de archivos con su tamano y su direccion de descarga."""
         t, fs = entregables(id)
         return Resultado(id=id, nombre=t["nombre"], estado=t["estado"], carpeta=str(cola.salida / t["nombre"]),
                          archivos=[Archivo(ruta=r, bytes=p.stat().st_size, url=f"/escenas/{id}/resultado/{quote(r)}") for r, p in fs.items()])
@@ -341,6 +367,7 @@ def crear_app(cola: Cola | None = None, cfg: dict | None = None) -> FastAPI:
     @app.get("/escenas/{id}/resultado/{ruta:path}", tags=["resultado"], summary="Descargar un archivo", response_class=FileResponse,
              responses=_errores(e404="No existe", e409="Aun no ha terminado"))
     def descargar(id: str, ruta: str):
+        """Un archivo de la lista de /resultado."""
         p = entregables(id)[1].get(ruta)                # solo lo que esta en la lista: no hay rutas que escapar
         if not p:
             raise HTTPException(404, f"'{ruta}' no esta en el resultado")
@@ -348,9 +375,10 @@ def crear_app(cola: Cola | None = None, cfg: dict | None = None) -> FastAPI:
 
     @app.get("/salud", response_model=Salud, tags=["servicio"], summary="Que esta disponible en este PC")
     def salud():
+        """Servicios disponibles, si hay una escena en marcha y espacio en disco."""
         bl = cfg["blender"]
         ts = cola.lista(500)
-        exe = Path(bl["exe"]).exists()
+        exe = Path(bl["exe"] or "-").is_file()           # cadena vacia = no se encontro
         libre = shutil.disk_usage(cola.salida).free / 2 ** 30
         return Salud(ok=exe and libre > 5, comfyui=_http(cfg["comfyui"]["url"] + "/system_stats"),
                      lmstudio=_http(cfg["llm"]["proveedores"]["lmstudio"]["base_url"] + "/models"), blender=exe,
@@ -361,6 +389,7 @@ def crear_app(cola: Cola | None = None, cfg: dict | None = None) -> FastAPI:
     @app.post("/apagar", status_code=202, response_model=Mensaje, tags=["servicio"], summary="Apagar la API (corta la escena en marcha)",
               responses=_errores(e501="Este servidor no se puede apagar por HTTP"))
     def apagar():
+        """Cierra la API de forma ordenada. La escena en marcha se corta entera; la cola se conserva para la proxima vez."""
         if not getattr(app.state, "apagar", None):
             raise HTTPException(501, "este servidor no se puede apagar por HTTP")
         app.state.apagar()
@@ -371,6 +400,7 @@ def crear_app(cola: Cola | None = None, cfg: dict | None = None) -> FastAPI:
 
 
 def detener(puerto: int) -> int:
+    """Apaga la API abierta en ese puerto, tras comprobar que es esta. Devuelve 0 si ya no esta abierta."""
     url = f"http://127.0.0.1:{puerto}"
     if not _responde("127.0.0.1", puerto):
         print(f"No hay ninguna API abierta en el puerto {puerto}.")
@@ -393,6 +423,7 @@ def detener(puerto: int) -> int:
 
 
 def main() -> int:
+    """Linea de comandos: arranca el servidor, o lo detiene con --detener."""
     import uvicorn
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--puerto", type=int, default=int(os.environ.get("ESCENAS3D_API_PUERTO", 8765)))

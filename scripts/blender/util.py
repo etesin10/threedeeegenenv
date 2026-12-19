@@ -3,6 +3,7 @@ import math
 import os
 
 import bpy
+import numpy as np
 from mathutils import Vector
 
 
@@ -28,6 +29,7 @@ def vaciar():
 
 
 def lineal(c):
+    """sRGB -> lineal para un color suelto [r, g, b]."""
     return [(x / 12.92 if x <= .04045 else ((x + .055) / 1.055) ** 2.4) for x in c]
 
 
@@ -89,6 +91,7 @@ def uv_cubico(o, escala=1.0, girar=False):
 
 
 def unir(objs, nombre):
+    """Funde varios objetos en uno, con ese nombre."""
     bpy.ops.object.select_all(action="DESELECT")
     for o in objs:
         o.select_set(True)
@@ -102,6 +105,7 @@ def unir(objs, nombre):
 
 
 def suavizar(o, angulo=35):
+    """Sombreado suave con aristas vivas a partir de `angulo` grados y normales ponderadas por area."""
     bpy.ops.object.select_all(action="DESELECT")
     o.select_set(True)
     bpy.context.view_layer.objects.active = o
@@ -112,6 +116,7 @@ def suavizar(o, angulo=35):
 
 
 def exportar(objs, glb=None, fbx=None):
+    """Exporta esos objetos a GLB y/o FBX con los ajustes que espera Unreal (escala, tangentes, sin animacion)."""
     bpy.ops.object.select_all(action="DESELECT")
     for o in objs:
         o.select_set(True)
@@ -126,6 +131,7 @@ def exportar(objs, glb=None, fbx=None):
 
 
 def motor(s, nombre="CYCLES", muestras=64, res=(1024, 1024)):
+    """Prepara el render: motor, muestras, tamano y, con Cycles, la GPU que haya."""
     s.render.resolution_x, s.render.resolution_y = res
     s.render.resolution_percentage = 100
     s.render.image_settings.file_format = "PNG"
@@ -179,6 +185,56 @@ def camara_estudio(s, o):
     s.world = w
     s.view_settings.view_transform = "Standard"
     return [cam, sol]
+
+
+# ------------------------------------------------------------------ pixeles e imagenes de los materiales
+def lin(c):
+    """sRGB -> lineal, sobre una matriz de numpy (para una lista suelta de tres valores esta `lineal`)."""
+    return np.where(c <= .04045, c / 12.92, ((np.maximum(c, 0) + .055) / 1.055) ** 2.4)
+
+
+def srgb(c):
+    """Lineal -> sRGB, recortado a 0..1."""
+    c = np.clip(c, 0, 1)
+    return np.where(c <= .0031308, c * 12.92, 1.055 * c ** (1 / 2.4) - .055)
+
+
+def bsdf(m):
+    """Nodo Principled de un material, o None."""
+    return m.node_tree and next((n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
+
+
+def imagen_de(s):
+    """Imagen que alimenta una entrada de un nodo (saltando separadores y mezclas), o None si es un valor constante."""
+    n = s.links[0].from_node if s.links else None
+    while n is not None and n.type != "TEX_IMAGE":
+        e = next((i for i in n.inputs if i.links), None)
+        n = e.links[0].from_node if e else None
+    return n.image if n else None
+
+
+def leer_pixeles(im):
+    """Pixeles de una imagen como matriz (alto, ancho, 4), tal como estan guardados."""
+    px = np.empty(len(im.pixels), np.float32)
+    im.pixels.foreach_get(px)
+    return px.reshape(im.size[1], im.size[0], 4)
+
+
+def guardar_pixeles(im, px):
+    """Devuelve a la imagen los pixeles cambiados y la empaqueta, para que el exportador use esa version."""
+    im.pixels.foreach_set(px.ravel())
+    im.update()
+    im.pack()
+
+
+def guardar_texturas(carpeta, nombre):
+    """Deja en PNG sueltos todas las imagenes de la escena: el FBX las enlaza, no las lleva dentro."""
+    carpeta.mkdir(parents=True, exist_ok=True)
+    for im in bpy.data.images:
+        if im.size[0]:
+            im.filepath_raw = str(carpeta / f"T_{nombre}_{''.join(ch if ch.isalnum() else '_' for ch in im.name)}.png")
+            im.file_format = "PNG"
+            im.save()
 
 
 def ver_por_camara():

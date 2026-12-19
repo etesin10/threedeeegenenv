@@ -11,10 +11,12 @@ from scipy import ndimage
 
 
 def cargar_mascara(ruta) -> np.ndarray:
+    """Mascara PNG -> matriz de booleanos."""
     return np.asarray(Image.open(ruta).convert("L")) > 127
 
 
 def erosionar(m: np.ndarray, px: int) -> np.ndarray:
+    """Encoge la mascara `px` pixeles para evitar los bordes, salvo que asi casi desaparezca."""
     e = ndimage.binary_erosion(m, iterations=px) if px else m
     return e if e.sum() > max(30, m.sum() * 0.2) else m
 
@@ -45,6 +47,7 @@ def plano_ransac(P: np.ndarray, tol=0.015, n=400, seed=0) -> tuple[np.ndarray, f
 
 
 def normales(P: np.ndarray, paso=3) -> np.ndarray:
+    """Direccion hacia la que mira la superficie en cada pixel."""
     dx = np.roll(P, -paso, 1) - np.roll(P, paso, 1)
     dy = np.roll(P, -paso, 0) - np.roll(P, paso, 0)
     n = np.cross(dy, dx)
@@ -89,6 +92,7 @@ def marco_habitacion(P: np.ndarray, suelo: np.ndarray | None, paredes: np.ndarra
 
 
 def a_habitacion(P: np.ndarray, marco: dict) -> np.ndarray:
+    """Puntos en el marco de la camara -> marco de la habitacion."""
     return P @ np.asarray(marco["R"]).T + np.asarray(marco["t"])
 
 
@@ -139,6 +143,7 @@ def matriz_camara_blender(marco: dict) -> list:
 
 # ------------------------------------------------------------------ ajuste por silueta + profundidad
 def puntos_malla(ruta, n=6000, seed=0) -> np.ndarray:
+    """`n` puntos repartidos por la superficie de un GLB, con Z arriba."""
     import trimesh
     m = trimesh.load(ruta, force="mesh")
     p, _ = trimesh.sample.sample_surface(m, n, seed=seed)
@@ -156,6 +161,7 @@ def ajustar_pose(pts: np.ndarray, mascara: np.ndarray, prof: np.ndarray, marco: 
     H, W = mascara.shape
     k = res / max(H, W)
     h, w = int(round(H * k)), int(round(W * k))
+
     def red(a, orden=0):
         iy = np.minimum(((np.arange(h) + .5) / k).astype(int), H - 1)
         ix = np.minimum(((np.arange(w) + .5) / k).astype(int), W - 1)

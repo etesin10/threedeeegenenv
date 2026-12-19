@@ -27,12 +27,14 @@ CAJAS = MODO == "cajas"
 
 
 def coleccion(n):
+    """Coleccion nueva dentro de la escena."""
     c = bpy.data.collections.new(n)
     S.collection.children.link(c)
     return c
 
 
 def mover(o, col):
+    """Deja el objeto solo en esa coleccion."""
     for c in list(o.users_collection):
         c.objects.unlink(o)
     col.objects.link(o)
@@ -43,6 +45,7 @@ C_ARQ, C_OBJ, C_LUZ = coleccion("Arquitectura"), coleccion("Objetos"), coleccion
 
 
 def arq(o, nombre, hueco):
+    """Da por acabada una pieza de arquitectura: UV a escala real, material del hueco indicado, nombre y coleccion."""
     esp = GRIS if CAJAS else (MATS.get(hueco) or GRIS)
     if not o.get("uv_lista"):
         util.uv_cubico(o, esp.get("escala_m", 1.0), esp.get("girar", False))
@@ -72,6 +75,7 @@ def local_pared(k):
 
 
 def poner(o, M):
+    """Aplica la matriz a los vertices y endereza las caras si la matriz refleja."""
     o.data.transform(M)
     if M.determinant() < 0:
         o.data.flip_normals()
@@ -79,13 +83,14 @@ def poner(o, M):
 
 
 def habitacion():
+    """Suelo, techo, paredes con sus huecos, ventanas con su vista, zocalos y falso techo sobre los armarios."""
     arq(pl.caja(x0 - G, x1 + G, y0 - G, y1 + G, -.1, 0, "a", 0), "suelo", "suelo")
     arq(pl.caja(x0 - G, x1 + G, y0 - G, y1 + G, TECHO, TECHO + .1, "a", 0), "techo", "techo")
-
 
     def pared(nombre, k):
         """Pared en coordenadas (a lo largo, z), partida alrededor de sus ventanas."""
         largo = (x0, x1) if k in ("fondo", "frente") else (y0 - G, y1 + G)
+
         def tramo(a, b, z0, z1, i):
             if b - a < .002 or z1 - z0 < .002:
                 return
@@ -99,10 +104,8 @@ def habitacion():
             a, n = v["b"], n + 3
         tramo(a, largo[1], 0, TECHO, n)
 
-
     for k in ("fondo", "frente", "izquierda", "derecha"):
         pared(k, k)
-
 
     for i, v in enumerate(E["ventanas"]):
         M, a, b, z0, z1 = local_pared(v["pared"]), v["a"], v["b"], v["z0"], v["z1"]
@@ -234,6 +237,7 @@ col = luz.get("color_interior", [1, .93, .82])
 
 
 def area(nombre, pos, rot, tam, vatios, color):
+    """Luz rectangular que ilumina sin verse en la camara, en los reflejos ni a traves del cristal."""
     l = bpy.data.lights.new(nombre, "AREA")
     l.shape, l.size, l.size_y, l.energy, l.color = "RECTANGLE", tam[0], tam[1], vatios, color
     o = bpy.data.objects.new(nombre, l)

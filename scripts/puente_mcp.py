@@ -100,7 +100,10 @@ class NoDisponible(RuntimeError):
 
 
 class PuenteMCP:
+    """Conexion con el addon MCP del Blender abierto."""
+
     def __init__(self, raiz: Path, host="127.0.0.1", puerto=9876):
+        """`raiz` es la carpeta de las escenas: un archivo abierto de ahi dentro es nuestro y se puede sustituir."""
         self.raiz, self.host, self.puerto = Path(raiz), host, int(puerto)
         self.token = uuid.uuid4().hex
 
@@ -149,6 +152,7 @@ class PuenteMCP:
         return d["version"]
 
     def ejecutar(self, script: Path, args, timeout: float) -> str:
+        """Corre un script en ese Blender y devuelve lo que imprime. RuntimeError si falla."""
         cod = EJECUTAR.format(script=os.path.abspath(script), args=json.dumps([str(a) for a in args]), token=self.token, fin=FIN)
         texto, d = self._pedir(cod, timeout)
         if d["error"]:

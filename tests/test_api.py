@@ -278,3 +278,11 @@ def test_openapi_publica_el_contrato(e):
         s = c.get("/openapi.json").json()
         assert set(s["paths"]) == {"/escenas", "/escenas/{id}", "/escenas/{id}/continuar", "/escenas/{id}/registro", "/escenas/{id}/reintentar", "/apagar",
                                    "/escenas/{id}/resultado", "/escenas/{id}/resultado/{ruta}", "/salud"}
+
+
+def test_salud_no_da_por_bueno_un_blender_que_no_esta(e):
+    cfg = cargar_config()
+    cfg["blender"]["exe"] = ""
+    with TestClient(api.crear_app(e.cola(), cfg), base_url="http://127.0.0.1") as c:
+        s = c.get("/salud").json()
+    assert s["blender"] is False and s["ok"] is False

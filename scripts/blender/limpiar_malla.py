@@ -55,7 +55,9 @@ bmesh.ops.triangulate(bm, faces=bm.faces)
 bm.to_mesh(obj.data)
 bm.free()
 
+
 def decimate_to(target):
+    """Reduce la malla hasta `target` triangulos, en tres pasadas como mucho."""
     for _ in range(3):
         n = len(obj.data.polygons)
         if n <= target:
@@ -126,6 +128,8 @@ bpy.ops.object.modifier_apply(modifier=wn.name)
 # Texturas a disco (para el FBX)
 tex_dir = out_dir / "texturas"
 tex_dir.mkdir(exist_ok=True)
+
+
 def texture_role(img):
     """Nombre del canal PBR segun a que entrada del material va conectada la imagen."""
     for mat in bpy.data.materials:

@@ -20,6 +20,7 @@ class Comfy:
     """Conexion con un servidor de ComfyUI. Los resultados se bajan por HTTP: no hace falta saber donde los guarda."""
 
     def __init__(self, cfg: dict, log=print):
+        """`cfg` es la configuracion completa; se usa su apartado `comfyui`."""
         c = cfg["comfyui"]
         self.url = c["url"].rstrip("/")
         self.cfg = c

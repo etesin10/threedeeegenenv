@@ -14,7 +14,7 @@ from PIL import Image
 import geometria as geo
 from comun import D_LIB, guardar_json, leer_json, slug
 
-CAB = {"User-Agent": "Escenas3D/1.0"}
+CAB = {"User-Agent": "generador-escenas/1.0"}         # Poly Haven pide uno propio; sin datos personales
 API = "https://api.polyhaven.com"
 
 # familia -> (ids de Poly Haven por preferencia, metros por repeticion, rugosidad, metal, girar veta)
@@ -41,17 +41,20 @@ PALABRAS = [("madera_suelo", ("wood floor", "parquet", "laminate floor", "hardwo
 
 
 def familia_de(texto: str, defecto: str | None = None) -> str | None:
+    """Familia de material que nombra un texto (madera, baldosa, yeso...), o `defecto`."""
     t = texto.lower()
     return next((f for f, ps in PALABRAS if any(p in t for p in ps)), defecto)
 
 
 # ------------------------------------------------------------------ color
 def a_lineal(c):
+    """sRGB 0..1 -> lineal. Las cuentas con luz se hacen siempre en lineal."""
     c = np.asarray(c, float)
     return np.where(c <= .04045, c / 12.92, ((c + .055) / 1.055) ** 2.4)
 
 
 def a_srgb(c):
+    """Lineal -> sRGB 0..1."""
     c = np.clip(np.asarray(c, float), 0, 1)
     return np.where(c <= .0031308, c * 12.92, 1.055 * c ** (1 / 2.4) - .055)
 
@@ -67,6 +70,7 @@ def color_mascara(img: np.ndarray, m: np.ndarray, pct=(35, 85)) -> list[float]:
 
 
 def colores_dominantes(img: np.ndarray, m: np.ndarray, k=3) -> list[list[float]]:
+    """Los `k` colores principales de una zona, del mas al menos abundante."""
     from scipy.cluster.vq import kmeans2
     p = img[geo.erosionar(m, 2)].astype(float) / 255
     if len(p) < 50:
@@ -99,6 +103,7 @@ def rellenar_repitiendo(t: np.ndarray, margen=24) -> np.ndarray:
     if libre.all() or libre.mean() < .15:
         return rellenar(t, margen)
     # fuera el degradado de luz de la foto: si no, encajaria la sombra y no el dibujo
+
     def suave(m, s):
         p = np.maximum(ndimage.gaussian_filter(m.astype(float), s), 1e-4)
         return np.dstack([ndimage.gaussian_filter(lin[..., k] * m, s) / p for k in range(3)])
@@ -157,7 +162,10 @@ def rellenar(t: np.ndarray, margen=12) -> np.ndarray:
 
 # ------------------------------------------------------------------ Poly Haven
 class Biblioteca:
+    """Texturas CC0 de Poly Haven guardadas en library/materiales, con un limite de descarga."""
+
     def __init__(self, cfg: dict, log=print):
+        """Lee el apartado `materiales` de la configuracion y crea la carpeta."""
         self.cfg, self.log = cfg["materiales"], log
         self.dir = D_LIB / "materiales"
         self.dir.mkdir(parents=True, exist_ok=True)
@@ -165,6 +173,7 @@ class Biblioteca:
         self.propias: dict[str, dict] = {}                # familia -> {base, escala_m} sacada de la foto de la escena
 
     def _mb(self) -> float:
+        """Megas ya descargados."""
         return sum(f.stat().st_size for f in self.dir.glob("*/ph_*")) / 1e6
 
     def textura(self, pid: str) -> dict | None:
@@ -246,6 +255,7 @@ class Biblioteca:
 
 
 def _h(c) -> str:
+    """Color en hexadecimal, para los nombres de archivo."""
     return "".join(f"{int(np.clip(x, 0, 1) * 255):02x}" for x in c[:3])
 
 

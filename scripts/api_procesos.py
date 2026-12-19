@@ -31,10 +31,12 @@ if os.name == "nt":
     SUSPENDIDO, LIMITES, MATAR_AL_CERRAR = 0x4, 9, 0x2000
 
     class _Basico(ctypes.Structure):
+        """JOBOBJECT_BASIC_LIMIT_INFORMATION de Windows; solo se usa LimitFlags."""
         _fields_ = [("a", w.LARGE_INTEGER), ("b", w.LARGE_INTEGER), ("LimitFlags", w.DWORD), ("c", ctypes.c_size_t), ("d", ctypes.c_size_t),
                     ("e", w.DWORD), ("f", ctypes.c_size_t), ("g", w.DWORD), ("h", w.DWORD)]
 
     class _Limites(ctypes.Structure):
+        """JOBOBJECT_EXTENDED_LIMIT_INFORMATION de Windows."""
         _fields_ = [("basico", _Basico), ("io", ctypes.c_ulonglong * 6), ("m", ctypes.c_size_t * 4)]
 
 
@@ -42,6 +44,7 @@ class Arbol:
     """Un proceso y todo lo que arranque."""
 
     def __init__(self, orden: list[str], **k):
+        """Arranca la orden. `k` son los argumentos de subprocess.Popen; el proceso queda en `self.p`."""
         self._job = None
         if os.name != "nt":
             self.p = subprocess.Popen(orden, **k, **OCULTO)
@@ -60,16 +63,19 @@ class Arbol:
             raise
 
     def _limitar(self, marcas: int) -> int:
+        """Fija que pasa con los procesos del grupo cuando se cierra. Distinto de 0 si ha funcionado."""
         x = _Limites()
         x.basico.LimitFlags = marcas
         return k32.SetInformationJobObject(self._job, LIMITES, ctypes.byref(x), ctypes.sizeof(x))
 
     def _cerrar(self):
+        """Suelta el grupo. Con MATAR_AL_CERRAR puesto, Windows para a la vez todos sus procesos."""
         if self._job:
             k32.CloseHandle(self._job)
             self._job = None
 
     def matar(self):
+        """Para el proceso y todos sus descendientes."""
         if os.name == "nt":
             if self._job:
                 k32.TerminateJobObject(self._job, 1)
@@ -108,6 +114,7 @@ def es_nuestro(prompt: dict) -> bool:
 
 
 def limpiar_comfy(url: str, log=print) -> None:
+    """Cancela los trabajos de Escenas3D en ComfyUI, espera a que suelte el que tenga en marcha y libera su memoria."""
     import requests
     try:
         c = requests.get(url + "/queue", timeout=10).json()
@@ -129,6 +136,7 @@ def limpiar_comfy(url: str, log=print) -> None:
 
 
 def main() -> int:
+    """Limpieza posterior a un corte (ver la cabecera del archivo)."""
     from cerebro import GestorLMStudio
     from comun import Turno, cargar_config
 

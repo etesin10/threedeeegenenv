@@ -82,6 +82,7 @@ Reglas:
 
 # ------------------------------------------------------------------ biblioteca
 def huella(*partes) -> str:
+    """Codigo corto que cambia si cambia algo de lo que se usa para generar el modelo."""
     h = hashlib.sha1(str(VERSION).encode())
     for p in partes:
         h.update(p if isinstance(p, bytes) else json.dumps(p, sort_keys=True, default=str).encode())
@@ -89,6 +90,7 @@ def huella(*partes) -> str:
 
 
 def en_biblioteca(clave: str) -> Path | None:
+    """Carpeta de un modelo ya generado antes, o None."""
     d = D_LIB / "objetos" / clave
     return d if (d / "stats.json").exists() and list(d.glob("SM_*.glb")) else None
 
@@ -197,6 +199,7 @@ def generar_referencias(ctx, tareas: list[dict], img: Image.Image, carpeta: Path
 
 
 def _revisar_hoja(ctx, tareas, carpeta) -> list[dict]:
+    """Ensena al LLM todos los recortes y referencias en una sola imagen. Devuelve las tareas que hay que repetir."""
     n = len(tareas)
     col = min(2, n) if n <= 8 else 3
     L = 320
@@ -332,6 +335,7 @@ def textura_foto(o: dict, img: np.ndarray, e: dict, destino: Path, px_m=1600) ->
 
 
 PERMITIDOS = {"bpy", "bmesh", "math", "mathutils"}
+OPERADORES = {"mesh", "object"}                         # de bpy.ops solo se puede llamar a estos dos grupos
 VETADOS = {"exec", "eval", "open", "compile", "__import__", "input", "globals", "locals", "vars", "getattr", "setattr", "delattr", "breakpoint"}
 VETADOS_ATTR = {"wm", "save_as_mainfile", "open_mainfile", "read_factory_settings", "script", "text", "render", "app", "utils", "handlers",
                 "export_scene", "import_scene", "preferences", "libraries", "driver_add", "save", "save_render", "load", "path", "msgbus"}
@@ -345,7 +349,12 @@ def validar_codigo(c: str) -> str | None:
         return f"error de sintaxis: {e}"
     if not any(isinstance(n, ast.FunctionDef) and n.name == "construir" for n in arbol.body):
         return "falta la funcion construir(w, d, h)"
+    bien = {id(n.value) for n in ast.walk(arbol) if isinstance(n, ast.Attribute) and n.attr in OPERADORES}
     for n in ast.walk(arbol):
+        if isinstance(n, ast.Attribute) and n.attr == "ops" and id(n) not in bien and not (isinstance(n.value, ast.Name) and n.value.id == "bmesh"):
+            return "de bpy.ops solo se permite mesh y object"
+        if (isinstance(n, ast.Import) and any(a.name.startswith("bpy.") for a in n.names)) or (isinstance(n, ast.ImportFrom) and (n.module or "").startswith("bpy")):
+            return "usa 'import bpy', sin importar partes sueltas"
         if isinstance(n, ast.Import) and any(a.name.split(".")[0] not in PERMITIDOS for a in n.names):
             return "solo se permite importar bpy, bmesh, math y mathutils"
         if isinstance(n, ast.ImportFrom) and (n.module or "").split(".")[0] not in PERMITIDOS:

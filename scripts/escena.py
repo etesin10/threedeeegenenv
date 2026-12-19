@@ -14,7 +14,6 @@ from __future__ import annotations
 import argparse
 import copy
 import datetime as dt
-import json
 import re
 import shutil
 import sys
@@ -38,7 +37,7 @@ import materiales as mt  # noqa: E402
 import objetos as ob  # noqa: E402
 import vision  # noqa: E402
 from cerebro import Cerebro  # noqa: E402
-from comun import (D_IN, D_LIB, D_OUT, IMG_EXT, ROOT, BlenderError, Registro, Turno, blender, cargar_config, guardar_json,  # noqa: E402
+from comun import (D_IN, D_OUT, IMG_EXT, ROOT, BlenderError, Registro, Turno, blender, cargar_config, guardar_json,  # noqa: E402
                    leer_json, slug)
 
 S_MONTAR = ROOT / "scripts" / "blender" / "montar_escena.py"
@@ -58,10 +57,9 @@ Responde: {{"puntuacion": 0-10, "resumen": "una frase", "problemas": ["..."],
 
 
 class Estado(TypedDict, total=False):
-    nombre: str
+    """Lo poco que viaja por el grafo: por donde se sigue, la ronda de revision y en que etapa se ha pausado."""
     siguiente: str
     ronda: int
-    estado_final: str
     pausado: str
 
 
@@ -69,6 +67,7 @@ class Ctx:
     """Todo lo que comparten los nodos. El estado pesado vive en disco (salida/<nombre>/trabajo)."""
 
     def __init__(self, cfg: dict, nombre: str):
+        """Abre la carpeta de trabajo, los clientes (ComfyUI, LLM, Blender) y el informe de la escena."""
         self.cfg, self.nombre = cfg, nombre
         self.log = Registro(nombre)
         self.entrada, self.salida = D_IN / nombre, D_OUT / nombre
@@ -84,30 +83,37 @@ class Ctx:
         self.informe.setdefault("tiempos_s", {})
 
     def _soltar_comfy(self):
+        """Vacia la memoria de ComfyUI, si esta abierto."""
         if self.comfy.alive():
             self.comfy.free_memory()
 
     def usar_comfy(self):
+        """Deja ComfyUI listo para generar."""
         self.cerebro.lm.liberar()                      # memoria unificada: o LLM o ComfyUI
         self.comfy.ensure_running()
 
     def anotar(self, etapa: str, **datos):
+        """Anade una etapa al historial de informe.json."""
         self.informe["historial"].append({"hora": f"{dt.datetime.now():%Y-%m-%d %H:%M:%S}", "etapa": etapa, **datos})
         guardar_json(self.salida / "informe.json", self.informe)
 
     # archivos de estado
     @property
     def escena(self) -> dict:
+        """Descripcion completa de la escena, leida de trabajo/escena.json."""
         return leer_json(self.tmp / "escena.json")
 
     def guardar(self, e: dict):
+        """Escribe trabajo/escena.json."""
         guardar_json(self.tmp / "escena.json", e)
 
     @property
     def referencia(self) -> Path:
+        """La foto con la que trabajan todas las etapas."""
         return self.tmp / "referencia.png"
 
     def img(self) -> np.ndarray:
+        """La foto como matriz (alto, ancho, 3)."""
         return np.asarray(Image.open(self.referencia).convert("RGB"))
 
 
@@ -130,7 +136,7 @@ def preparar(c: Ctx) -> dict:
                                              if exterior.PALABRAS_EXT.search(desc) else
                                              f"Photorealistic wide interior photo at eye level, floor and two walls visible, objects clearly separated: {desc}")
         c.usar_comfy()
-        out = c.comfy.run(workflows.flux_reference(c.cfg, prompt, c.cfg["agente"]["semilla"], f"escenas3d/{c.nombre}_esc"), 600)
+        out = c.comfy.run(workflows.flux_reference(c.cfg, prompt, c.cfg["agente"]["semilla"], f"escenas3d/{c.nombre}_esc"), c.cfg["comfyui"]["timeout_referencia_s"])
         g = c.comfy.collect(out, (".png",))
         if not g:
             raise RuntimeError("FLUX no genero la imagen del escenario")
@@ -146,6 +152,7 @@ def preparar(c: Ctx) -> dict:
 
 
 def analizar(c: Ctx) -> dict:
+    """Que objetos hay (LLM, objetos.json o catalogo) y si es un interior o un exterior."""
     ent = leer_json(c.tmp / "entrada.json")
     vistas = [c.referencia] + [Path(p) for p in ent["imagenes"][1:]]
     r = analisis.analizar(c.cerebro, vistas, c.entrada, c.log, ent["origen"] == "texto")
@@ -180,6 +187,7 @@ def _lugar(c: Ctx, r: dict) -> None:
 
 
 def _medir_exterior(c: Ctx, an: dict) -> dict:
+    """Como medir(), para exteriores: terreno, edificios, vegetacion, coches y cielo."""
     masc = c.tmp / "mascaras"
     if masc.exists():
         shutil.rmtree(masc)
@@ -309,9 +317,9 @@ def objetos(c: Ctx, solo: set[str] | None = None) -> dict:
     res, fallidos = {}, []
     # 1) plantillas, planos y telas: segundos
     lote, pend = [], []
-    comun = mt.color_comun(img, [o for o in e["objetos"] if o["tipo"].startswith("armario")])
-    if comun:
-        e["colores"]["armario"] = comun
+    col_armarios = mt.color_comun(img, [o for o in e["objetos"] if o["tipo"].startswith("armario")])
+    if col_armarios:
+        e["colores"]["armario"] = col_armarios
     if not solo and not e.get("exterior"):
         _madera_de_foto(c, e, img)
     for a, insts in grupos.items():
@@ -470,6 +478,7 @@ def _pintar_coches(c: Ctx, e: dict) -> None:
 
 
 def _construir_lote(c: Ctx, lote: list[dict]):
+    """Construye varias plantillas en un solo arranque de Blender. Las que fallen se quedan sin GLB."""
     for s in lote:
         for f in Path(s["salida"]).glob("SM_*.glb"):
             f.unlink()                                 # no confundir con un modelo anterior
@@ -481,7 +490,7 @@ def _construir_lote(c: Ctx, lote: list[dict]):
 
 def materiales(c: Ctx) -> dict:
     """Materiales de la arquitectura: suelo, paredes, zocalo, ventana y lo que se ve por ella."""
-    e, img, col = c.escena, c.img(), {}
+    e, img = c.escena, c.img()
     if e.get("exterior"):
         return _materiales_exterior(c, e, img)
     _madera_de_foto(c, e, img)
@@ -608,6 +617,7 @@ def _igualar_cielo(c: Ctx, e: dict, r: dict) -> None:
 
 
 def _de_familia(c, fam, color, d):
+    """Material de una familia de texturas; si no existe, yeso."""
     return c.bib.familia(fam if fam in mt.FAMILIAS else "yeso", color, d)
 
 
@@ -625,7 +635,7 @@ def _vista_ventana(c: Ctx, img, v, i: int, dst: Path) -> dict:
             out = c.comfy.run(workflows.flux_reference(c.cfg, "Photo of only the outdoor scenery that is visible through this window, same place, same season, same light and "
                                                        "colors, trees and garden slightly out of focus, natural contrast, correctly exposed, the camera is outside: no window, "
                                                        "no frame, no glass, no curtains, no indoor objects, no people.",
-                                                       c.cfg["agente"]["semilla"], f"escenas3d/{c.nombre}_vista{i}", c.comfy.upload_image(crudo)), 600)
+                                                       c.cfg["agente"]["semilla"], f"escenas3d/{c.nombre}_vista{i}", c.comfy.upload_image(crudo)), c.cfg["comfyui"]["timeout_referencia_s"])
             g = c.comfy.collect(out, (".png",))
             if not g:
                 raise RuntimeError("FLUX no devolvio imagen")
@@ -663,7 +673,7 @@ def _textura_flux(c: Ctx, parche: np.ndarray, m: np.ndarray, prompt: str, nombre
     crudo = c.tmp / f"{nombre}_parche.png"
     Image.fromarray(parche).save(crudo)
     c.usar_comfy()
-    out = c.comfy.run(workflows.flux_reference(c.cfg, prompt, c.cfg["agente"]["semilla"], f"escenas3d/{c.nombre}_{nombre}", c.comfy.upload_image(crudo)), 600)
+    out = c.comfy.run(workflows.flux_reference(c.cfg, prompt, c.cfg["agente"]["semilla"], f"escenas3d/{c.nombre}_{nombre}", c.comfy.upload_image(crudo)), c.cfg["comfyui"]["timeout_referencia_s"])
     g = c.comfy.collect(out, (".png",))
     if not g:
         raise RuntimeError("FLUX no devolvio imagen")
@@ -767,8 +777,7 @@ def _parche_suelo(Q, m) -> tuple[float, float, float] | None:
 def ensamblar(c: Ctx) -> dict:
     """Monta la escena e iguala luz y colores con la foto (bucle medido, sin LLM)."""
     e = c.escena
-    for k, v in (("luz", {}),):
-        e.setdefault(k, v)
+    e.setdefault("luz", {})
     medidas = []
     for n in range(PASADAS_COLOR):
         c.guardar(e)
@@ -894,7 +903,9 @@ def layout_unreal(e: dict, raiz: Path) -> dict:
 
 # ============================================================ grafo
 def construir_grafo(c: Ctx, revision: str = "nunca", desde: str | None = None):
+    """Grafo de LangGraph con las nueve etapas, desde `desde`, con pausas si revision='pausas'."""
     def nodo(nombre, fn):
+        """Envuelve una etapa: la cronometra, la apunta en el informe y guarda el progreso para --continuar."""
         def paso(s: Estado) -> Estado:
             c.log(f"== {nombre}")
             t0 = time.time()
@@ -931,6 +942,7 @@ def construir_grafo(c: Ctx, revision: str = "nunca", desde: str | None = None):
 
 
 def procesar(cfg: dict, nombre: str, revision: str, desde: str | None = None, continuar: bool = False) -> dict:
+    """Una escena de principio a fin. No lanza errores del pipeline: los deja en el informe que devuelve."""
     c = Ctx(cfg, nombre)
     if continuar:
         p = leer_json(c.tmp / "progreso.json")
@@ -943,8 +955,9 @@ def procesar(cfg: dict, nombre: str, revision: str, desde: str | None = None, co
     if not desde:
         c.informe = {"historial": [], "tiempos_s": {}}
     c.log(f"Escenas3D | {nombre} | cerebro: {cfg['llm']['proveedor']} | revision: {revision}" + (f" | desde: {desde}" if desde else ""))
+    c.informe.pop("error", None)                       # el de la corrida anterior, si se retoma
     c.informe.update(nombre=nombre, llm=cfg["llm"]["proveedor"], estado="en_curso")
-    t0 = time.time()
+    t0, corte = time.time(), None
     try:
         s = construir_grafo(c, revision, desde).invoke({"ronda": 0}, {"recursion_limit": 60})
         if s.get("pausado"):
@@ -956,15 +969,24 @@ def procesar(cfg: dict, nombre: str, revision: str, desde: str | None = None, co
     except (Exception, SystemExit) as ex:
         c.informe["estado"], c.informe["error"] = "error", f"{type(ex).__name__}: {ex}"
         c.log(f"ERROR en {nombre}: {ex}\n{traceback.format_exc()}")
+    except KeyboardInterrupt as ex:                    # Ctrl+C: se corta, pero el PC queda como estaba
+        corte = ex
+        c.informe["estado"] = "interrumpido"
+        c.log(f"== {nombre}: INTERRUMPIDO. Para seguir: scripts\\escena.py --escena {nombre} --continuar")
+        from api_procesos import limpiar_comfy
+        limpiar_comfy(c.comfy.url, c.log)
     c.informe["total_s"] = round(time.time() - t0, 1)
     c.informe["blender"] = c.blender.resumen
     c.informe["llamadas_llm"] = c.cerebro.llamadas
     guardar_json(c.salida / "informe.json", c.informe)
     c.cerebro.lm.restaurar(cfg["llm"].get("modelo_residente"))
+    if corte:
+        raise corte
     return c.informe
 
 
 def pendientes() -> list[str]:
+    """Carpetas de 01_entrada con fotos o texto que aun no tienen una escena terminada."""
     r = []
     for d in sorted(p for p in D_IN.glob("*") if p.is_dir()):
         if any(f.suffix.lower() in IMG_EXT | {".txt"} for f in d.iterdir()):
@@ -974,6 +996,7 @@ def pendientes() -> list[str]:
 
 
 def main() -> int:
+    """Linea de comandos. Salida: 0 bien, 1 alguna escena con error, 2 no existe la carpeta, 3 ya hay otra corrida en marcha."""
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--escena", help="carpeta dentro de 01_entrada")
     ap.add_argument("--llm", help="proveedor de config.yaml (lmstudio, openai, claude...) o 'ninguno'")
@@ -1014,4 +1037,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(130)

@@ -10,10 +10,12 @@ class G:
     """Pequeno constructor de grafos API: g.add('KSampler', seed=1, ...) -> id."""
 
     def __init__(self):
+        """Grafo vacio."""
         self.nodes: dict[str, dict] = {}
         self._n = 0
 
     def add(self, cls: str, **inputs) -> str:
+        """Anade un nodo y devuelve su identificador."""
         self._n += 1
         nid = str(self._n)
         self.nodes[nid] = {"class_type": cls, "inputs": inputs}
@@ -21,6 +23,7 @@ class G:
 
     @staticmethod
     def o(nid: str, idx: int = 0):
+        """Referencia a la salida `idx` de un nodo, para conectarla a otro."""
         return [nid, idx]
 
 
@@ -55,6 +58,7 @@ def flux_reference(cfg: dict, prompt: str, seed: int, prefix: str,
 
 # ---------------------------------------------------------------- TRELLIS.2
 def _bg_removed(g: G, cfg: dict, image_name: str) -> str:
+    """Nodos que quitan el fondo de la imagen y la centran en un cuadrado negro."""
     img = g.add("LoadImage", image=image_name)
     bgm = g.add("LoadBackgroundRemovalModel", bg_removal_name=cfg["modelos"]["birefnet"])
     mask = g.add("RemoveBackground", bg_removal_model=G.o(bgm), image=G.o(img))
