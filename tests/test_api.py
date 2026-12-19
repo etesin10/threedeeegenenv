@@ -11,11 +11,12 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import api  # noqa: E402
 import api_cola  # noqa: E402
+import api_procesos  # noqa: E402
 import escena  # noqa: E402
 from comun import Turno, cargar_config  # noqa: E402
 
 FALSO = '''
-import json, pathlib, sys, time
+import json, pathlib, subprocess, sys, time
 a = sys.argv; n = a[a.index("--escena") + 1]; raiz = pathlib.Path(__file__).parent
 d = raiz / "salida" / n; (d / "objetos" / "silla").mkdir(parents=True, exist_ok=True); (d / "trabajo").mkdir(exist_ok=True)
 with open(raiz / "orden.txt", "a") as f: f.write(" ".join(a[1:]) + "\\n")
@@ -23,6 +24,8 @@ print("[10:00:00] == preparar", flush=True)
 i = {"estado": "en_curso", "tiempos_s": {"preparar": 0.1}}
 (d / "informe.json").write_text(json.dumps(i))
 print("[10:00:01] == medir", flush=True)
+if (raiz / "espera").exists():
+    nieto = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"]); (raiz / "nieto.txt").write_text(str(nieto.pid))
 while (raiz / "espera").exists(): time.sleep(.02)
 if "muere" in n: print("se acabo la memoria"); sys.exit(9)
 pausa = "pausas" in a and "--continuar" not in a
@@ -51,7 +54,8 @@ def e(tmp_path):
 
         def cola(self):
             return api_cola.Cola(tmp_path / "api", [sys.executable, "-u", str(tmp_path / "falso.py")], .05,
-                                 tmp_path / "entrada", tmp_path / "salida", tmp_path / "turno.lock")
+                                 tmp_path / "entrada", tmp_path / "salida", tmp_path / "turno.lock",
+                                 [sys.executable, "-c", "open('limpio.txt', 'a').write('x')".replace("limpio.txt", (tmp_path / "limpio.txt").as_posix())])
 
         def cliente(self):
             return TestClient(api.crear_app(self.cola(), cargar_config()), base_url="http://127.0.0.1")
@@ -175,23 +179,76 @@ def test_espera_si_hay_otra_escena_fuera(e):
         assert esperar(c, id, "terminado")["motivo"] is None
 
 
-def test_sobrevive_a_un_reinicio(e):
-    """La escena en marcha no muere con la API; al volver se recoge su resultado y sigue la cola."""
+def vivo(pid):
+    if sys.platform == "win32":
+        import subprocess
+        return str(pid) in subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True).stdout
+    import os
+    try:
+        os.kill(pid, 0)
+        return "Z" not in Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[0]
+    except OSError:
+        return False
+
+
+def hasta(f, seg=10):
+    fin = time.time() + seg
+    while not f():
+        assert time.time() < fin
+        time.sleep(.05)
+
+
+def test_al_cerrar_corta_todo_y_no_repite_solo(e):
     e.retener()
+    nieto = e.raiz / "nieto.txt"
     with e.cliente() as c:
         a, b = enviar(c, "a").json()["id"], enviar(c, "b").json()["id"]
-        esperar(c, a, "ejecutando")
-        time.sleep(.5)
-    x = Turno(e.raiz / "turno.lock")                    # el proceso real conserva el turno
-    assert x.tomar()
+        hasta(lambda: nieto.exists() and nieto.read_text())
+        pid = int(nieto.read_text())
+        assert vivo(pid)
+    hasta(lambda: not vivo(pid))                        # tambien lo que habia arrancado el pipeline
+    hasta((e.raiz / "limpio.txt").exists)
+    e.retener(False)
     with e.cliente() as c:
-        time.sleep(.4)
-        assert c.get(f"/escenas/{a}").json()["estado"] == "ejecutando"
-        e.retener(False)
+        t = c.get(f"/escenas/{a}").json()
+        assert t["estado"] == "interrumpido" and "medir" in t["motivo"]
+        esperar(c, b, "terminado")                      # la cola sigue, pero lo interrumpido no
+        assert c.get(f"/escenas/{a}").json()["estado"] == "interrumpido"
+        assert c.post(t["enlaces"]["reintentar"]).status_code == 202
         esperar(c, a, "terminado")
-        x.soltar()
-        esperar(c, b, "terminado")
-        assert len((e.raiz / "orden.txt").read_text().splitlines()) == 2
+        assert (e.raiz / "orden.txt").read_text().splitlines()[-1].endswith("--continuar")
+        assert c.post(f"/escenas/{a}/reintentar").status_code == 409
+
+
+def test_si_la_api_murio_de_golpe(e):
+    q = e.cola()
+    t = q.encolar("a", {"llm": "ninguno", "revision": "nunca", "blender": "auto"}, [])
+    q._cambiar(t["id"], estado="ejecutando", inicio=time.time())
+    with e.cliente() as c:
+        assert c.get(f"/escenas/{t['id']}").json()["estado"] == "interrumpido"
+        hasta((e.raiz / "limpio.txt").exists)
+
+
+def test_cerrar_sin_nada_en_marcha_no_limpia(e):
+    with e.cliente() as c:
+        esperar(c, enviar(c, "a").json()["id"], "terminado")
+        time.sleep(.3)
+    assert not (e.raiz / "limpio.txt").exists()
+
+
+def test_apagar_por_http(e):
+    app = api.crear_app(e.cola(), cargar_config())
+    with TestClient(app, base_url="http://127.0.0.1") as c:
+        assert c.post("/apagar").status_code == 501
+        avisos = []
+        app.state.apagar = lambda: avisos.append(1)
+        assert c.post("/apagar", headers={"origin": "https://malo.com"}).status_code == 403 and not avisos
+        assert c.post("/apagar").status_code == 202 and avisos
+
+
+def test_de_comfyui_solo_se_corta_lo_nuestro():
+    assert api_procesos.es_nuestro({"1": {"inputs": {"filename_prefix": "escenas3d/silla"}}})
+    assert not api_procesos.es_nuestro({"1": {"inputs": {"filename_prefix": "ComfyUI"}}, "2": {"inputs": {}}})
 
 
 def test_dos_servidores_no(e):
@@ -219,5 +276,5 @@ def test_no_se_sale_de_la_carpeta(e):
 def test_openapi_publica_el_contrato(e):
     with e.cliente() as c:
         s = c.get("/openapi.json").json()
-        assert set(s["paths"]) == {"/escenas", "/escenas/{id}", "/escenas/{id}/continuar", "/escenas/{id}/registro",
+        assert set(s["paths"]) == {"/escenas", "/escenas/{id}", "/escenas/{id}/continuar", "/escenas/{id}/registro", "/escenas/{id}/reintentar", "/apagar",
                                    "/escenas/{id}/resultado", "/escenas/{id}/resultado/{ruta}", "/salud"}

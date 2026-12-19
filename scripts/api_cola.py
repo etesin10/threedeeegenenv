@@ -1,7 +1,8 @@
 """Cola de trabajos de la API: SQLite + un hilo que lanza `scripts/escena.py`, de uno en uno.
 
 El pipeline no sabe que existe: se le llama por linea de comandos y se lee lo que ya deja en disco
-(`salida/<nombre>/informe.json` y su registro). Si la API se cierra, la escena en marcha sigue; al volver, se retoma.
+(`salida/<nombre>/informe.json` y su registro). Si la API se cierra, la escena en marcha se corta entera y queda "interrumpido":
+no vuelve a empezar sola, hay que pedirlo (`reintentar`). Lo que estaba en cola si sigue al abrirla de nuevo.
 """
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ import uuid
 from contextlib import closing
 from pathlib import Path
 
+from api_procesos import OCULTO, Arbol
 from comun import D_IN, D_LOG, D_OUT, ROOT, Turno, leer_json
 
 D_API = D_LOG / "api"
@@ -27,10 +29,13 @@ OCUPADO = 3                                             # codigo de salida de es
 
 class Cola:
     def __init__(self, carpeta: Path = D_API, lanzador: list[str] | None = None, espera: float = 2.0,
-                 entrada: Path = D_IN, salida: Path = D_OUT, turno: Path | None = None):
+                 entrada: Path = D_IN, salida: Path = D_OUT, turno: Path | None = None,
+                 limpieza: list[str] | None = None):
         self.dir, self.espera, self.entrada, self.salida, self.turno = carpeta, espera, entrada, salida, turno
         self.lanzador = lanzador or [sys.executable, "-u", str(ROOT / "scripts" / "escena.py")]
+        self.limpieza = limpieza or [sys.executable, "-u", str(ROOT / "scripts" / "api_procesos.py")]
         self.dir.mkdir(parents=True, exist_ok=True)
+        self._cerrojo, self._marcha = threading.RLock(), None   # _marcha: (trabajo, Arbol, ya acabado) de la escena en curso
         self._despierta, self._parar, self._hilo = threading.Event(), threading.Event(), None
         with self._bd() as bd:
             bd.execute("""CREATE TABLE IF NOT EXISTS trabajos (n INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE, nombre TEXT, estado TEXT,
@@ -96,6 +101,12 @@ class Cola:
         self._despierta.set()
         return ok
 
+    def reintentar(self, id: str) -> bool:
+        """Sigue desde la ultima etapa completa (el pipeline empieza de cero si no hay ninguna)."""
+        ok = any(self._cambiar(id, e, estado="en_cola", continuar=1, fin=None, error=None, motivo=None) for e in ("interrumpido", "error"))
+        self._despierta.set()
+        return ok
+
     # -------------------------------------------------------------- lo que deja el pipeline
     def registro(self, t: dict) -> Path:
         return self.dir / f"{t['id']}.log"
@@ -122,9 +133,9 @@ class Cola:
         i = self.informe(t)
         e = str(i.get("estado") or "")
         if e in ("ok", "con_avisos"):
-            self._cambiar(t["id"], estado="terminado", fin=time.time(), motivo=None)
+            self._cambiar(t["id"], "ejecutando", estado="terminado", fin=time.time(), motivo=None)
         elif e.startswith("pausa_"):
-            self._cambiar(t["id"], estado="pausado", fin=time.time(), motivo=e[6:])
+            self._cambiar(t["id"], "ejecutando", estado="pausado", fin=time.time(), motivo=e[6:])
         else:
             m = i.get("error") if e == "error" else None
             if not m:
@@ -133,7 +144,7 @@ class Cola:
                 except (OSError, IndexError):
                     m = "sin registro"
                 m = f"el proceso acabo antes de tiempo (codigo {codigo}). Ultima linea: {m}"
-            self._cambiar(t["id"], estado="error", fin=time.time(), error=str(m)[:1000], motivo=None)
+            self._cambiar(t["id"], "ejecutando", estado="error", fin=time.time(), error=str(m)[:1000], motivo=None)
 
     def _acabado(self, t: dict) -> bool:
         """El informe ya es definitivo aunque el proceso siga recargando el modelo de LM Studio."""
@@ -154,43 +165,72 @@ class Cola:
         return r + (["--continuar"] if t["continuar"] else [])
 
     def _ejecutar(self, t: dict) -> None:
-        if not self._cambiar(t["id"], "en_cola", estado="ejecutando", inicio=time.time(), fin=None, error=None, motivo=None):
-            return                                      # lo cancelaron justo ahora
-        t = self.ver(t["id"])
-        # consola propia y oculta: cerrar la ventana de la API no mata la escena
-        extra = {"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
-        with open(self.registro(t), "ab") as log:
-            p = subprocess.Popen(self.orden(t), cwd=ROOT, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                                 env={**os.environ, "PYTHONIOENCODING": "utf-8"}, **extra)
+        with self._cerrojo:
+            if self._parar.is_set() or not self._cambiar(t["id"], "en_cola", estado="ejecutando", inicio=time.time(), fin=None, error=None, motivo=None):
+                return                                  # se cierra la API, o lo cancelaron justo ahora
+            t = self.ver(t["id"])
+            with open(self.registro(t), "ab") as log:
+                a = Arbol(self.orden(t), cwd=ROOT, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                          env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+            self._marcha = (t, a, False)
         marcado = False
-        while p.poll() is None:
+        while a.p.poll() is None:
             if self._parar.wait(min(self.espera, 1)):
-                return                                  # la API se cierra; la escena sigue y se retoma al volver
+                return                                  # de la escena se encarga _cortar
             if not marcado and self._acabado(t):
-                self._cerrar(t, None)
-                marcado = True
-        if marcado:
-            return
-        if p.returncode == OCUPADO and not self.informe(t):
-            self._cambiar(t["id"], estado="en_cola", inicio=None, motivo="hay otra escena en marcha fuera de la API")
-        else:
-            self._cerrar(t, p.returncode)
+                with self._cerrojo:
+                    if self._parar.is_set():
+                        return
+                    self._cerrar(t, None)
+                    self._marcha, marcado = (t, a, True), True
+        with self._cerrojo:
+            if self._parar.is_set():
+                return
+            a.soltar()
+            self._marcha = None
+            if marcado:
+                return
+            if a.p.returncode == OCUPADO and not self.informe(t):
+                self._cambiar(t["id"], "ejecutando", estado="en_cola", inicio=None, motivo="hay otra escena en marcha fuera de la API")
+            else:
+                self._cerrar(t, a.p.returncode)
 
-    def _retomar(self) -> None:
-        """Trabajos que quedaron en marcha al cerrarse la API: se espera a que suelten el turno y se lee su informe."""
+    def _interrumpir(self, t: dict) -> None:
+        e = self.etapa(t)
+        self._cambiar(t["id"], "ejecutando", estado="interrumpido", fin=time.time(),
+                      motivo="se cerro la API" + (f" durante '{e}'" if e else "") + "; usa /reintentar para seguir")
+
+    def _limpiar(self) -> None:
+        """Proceso aparte, que sobrevive a la API: volver a cargar el modelo de LM Studio tarda minutos."""
+        with open(self.dir / "limpieza.log", "ab") as log:
+            subprocess.Popen(self.limpieza, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                             env={**os.environ, "PYTHONIOENCODING": "utf-8"}, **OCULTO)
+
+    def _cortar(self) -> None:
+        with self._cerrojo:
+            if not self._marcha:
+                return
+            (t, a, acabado), self._marcha = self._marcha, None
+            if acabado or self._acabado(t):             # la escena esta completa: solo falta que devuelva el modelo a LM Studio
+                self._cerrar(t, None)
+                a.soltar()
+                return
+            self._interrumpir(t)
+            a.matar()
+            self._limpiar()
+
+    def _recoger(self) -> None:
+        """Si la API murio de golpe (Administrador de tareas, corte de luz), Windows ya paro la escena: aqui se anota."""
         with self._bd() as bd:
             ts = [self._fila(r) for r in bd.execute("SELECT * FROM trabajos WHERE estado='ejecutando'")]
         for t in ts:
-            limite = time.time() + 5 * self.espera      # por si el proceso aun estaba arrancando
-            while time.time() < limite or not self.libre():
-                if self._acabado(t):
-                    break
-                if self._parar.wait(min(self.espera, 1)):
-                    return
-            self._cerrar(t, None)
+            if self._acabado(t):
+                self._cerrar(t, None)
+            else:
+                self._interrumpir(t)
+                self._limpiar()
 
     def _bucle(self) -> None:
-        self._retomar()
         while not self._parar.is_set():
             self._despierta.clear()
             with self._bd() as bd:
@@ -200,18 +240,21 @@ class Cola:
                     self._ejecutar(t)
                     continue
                 except Exception as ex:                 # un trabajo roto no para la cola
-                    self._cambiar(t["id"], estado="error", fin=time.time(), error=f"{type(ex).__name__}: {ex}"[:1000])
+                    self._cambiar(t["id"], "ejecutando", estado="error", fin=time.time(), error=f"{type(ex).__name__}: {ex}"[:1000])
             elif t:
                 self._cambiar(t["id"], "en_cola", motivo="espera a que acabe la escena en marcha (o a que LM Studio recargue su modelo)")
             self._despierta.wait(self.espera)
 
     def arrancar(self) -> None:
         self._parar.clear()
+        self._recoger()
         self._hilo = threading.Thread(target=self._bucle, name="cola", daemon=True)
         self._hilo.start()
 
     def parar(self) -> None:
+        """Corta la escena en marcha. Se puede llamar dos veces (cierre de ventana y cierre normal)."""
         self._parar.set()
         self._despierta.set()
-        if self._hilo:
+        self._cortar()
+        if self._hilo and self._hilo is not threading.current_thread():
             self._hilo.join(10)

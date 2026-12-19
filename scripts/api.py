@@ -13,6 +13,7 @@ import re
 import shutil
 import socket
 import sys
+import time
 from contextlib import asynccontextmanager
 from enum import Enum
 from pathlib import Path
@@ -28,11 +29,13 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from api_cola import ETAPAS, Cola  # noqa: E402
+from api_procesos import al_cerrar_ventana  # noqa: E402
 from comun import Turno, cargar_config, config_p3d, slug  # noqa: E402
 
 MAX_FOTOS, MAX_MB, MAX_PX = 8, 30, 60_000_000
 FORMATOS = {"PNG": ".png", "JPEG": ".jpg", "WEBP": ".webp"}
 RESERVADOS = re.compile(r"(con|prn|aux|nul|com\d|lpt\d)", re.I)   # nombres que Windows no admite
+CON_ARCHIVOS = ("terminado", "pausado", "error", "interrumpido")   # si no termino, los que haya
 LOCALES = ("127.0.0.1", "localhost")
 
 
@@ -44,6 +47,7 @@ class Estado(str, Enum):
     terminado = "terminado"
     error = "error"
     cancelado = "cancelado"
+    interrumpido = "interrumpido"
 
 
 class Revision(str, Enum):
@@ -71,7 +75,7 @@ class Trabajo(BaseModel):
     posicion: int | None = Field(None, description="Puesto en la cola; 1 es el siguiente")
     etapa: str | None = Field(None, description="Etapa en marcha: " + ", ".join(ETAPAS))
     etapas_hechas: dict[str, float] = Field({}, description="Segundos de cada etapa acabada")
-    motivo: str | None = Field(None, description="Por que espera, o en que etapa esta la pausa")
+    motivo: str | None = Field(None, description="Por que espera, o en que etapa se paro")
     avisos: bool = Field(False, description="Termino, pero algun objeto no se pudo generar")
     puntuacion: float | None = Field(None, description="Nota de la revision automatica, de 0 a 10")
     error: str | None = None
@@ -216,10 +220,12 @@ def crear_app(cola: Cola | None = None, cfg: dict | None = None) -> FastAPI:
         i = cola.informe(t) if t["estado"] != "en_cola" else {}
         u = f"/escenas/{t['id']}"
         enlaces = {"estado": u, "registro": f"{u}/registro"}
-        if t["estado"] in ("terminado", "pausado", "error"):
+        if t["estado"] in CON_ARCHIVOS:
             enlaces["resultado"] = f"{u}/resultado"
         if t["estado"] == "pausado":
             enlaces["continuar"] = f"{u}/continuar"
+        if t["estado"] in ("interrumpido", "error"):
+            enlaces["reintentar"] = f"{u}/reintentar"
         fin = t["fin"] or dt.datetime.now().timestamp()
         return Trabajo(id=t["id"], nombre=t["nombre"], estado=t["estado"], opciones=t["opciones"], motivo=t["motivo"], error=t["error"],
                        posicion=cola.posicion(t) if t["estado"] == "en_cola" else None,
@@ -303,6 +309,14 @@ def crear_app(cola: Cola | None = None, cfg: dict | None = None) -> FastAPI:
             raise HTTPException(409, f"el trabajo no esta en pausa; esta '{buscar(id)['estado']}'")
         return ficha(buscar(id))
 
+    @app.post("/escenas/{id}/reintentar", status_code=202, response_model=Trabajo, tags=["escenas"],
+              summary="Seguir un trabajo interrumpido o con error, desde su ultima etapa completa",
+              responses=_errores(e404="No existe", e409="No esta interrumpido ni con error"))
+    def reintentar(id: str):
+        if not cola.reintentar(buscar(id)["id"]):
+            raise HTTPException(409, f"solo se reintenta lo interrumpido o con error; este trabajo esta '{buscar(id)['estado']}'")
+        return ficha(buscar(id))
+
     @app.get("/escenas/{id}/registro", tags=["escenas"], summary="Registro completo del pipeline", response_class=FileResponse,
              responses=_errores(e404="No existe, o aun no ha empezado"))
     def registro(id: str):
@@ -313,7 +327,7 @@ def crear_app(cola: Cola | None = None, cfg: dict | None = None) -> FastAPI:
 
     def entregables(id: str) -> tuple[dict, dict[str, Path]]:
         t = buscar(id)
-        if t["estado"] not in ("terminado", "pausado", "error"):
+        if t["estado"] not in CON_ARCHIVOS:
             raise HTTPException(409, f"todavia no hay resultado: el trabajo esta '{t['estado']}'")
         return t, archivos_de(cola.salida / t["nombre"])
 
@@ -344,20 +358,63 @@ def crear_app(cola: Cola | None = None, cfg: dict | None = None) -> FastAPI:
                      ocupado=any(t["estado"] == "ejecutando" for t in ts) or not cola.libre(),
                      en_cola=sum(t["estado"] == "en_cola" for t in ts), disco_libre_gb=round(libre, 1))
 
+    @app.post("/apagar", status_code=202, response_model=Mensaje, tags=["servicio"], summary="Apagar la API (corta la escena en marcha)",
+              responses=_errores(e501="Este servidor no se puede apagar por HTTP"))
+    def apagar():
+        if not getattr(app.state, "apagar", None):
+            raise HTTPException(501, "este servidor no se puede apagar por HTTP")
+        app.state.apagar()
+        return Mensaje(detail="apagando; si habia una escena en marcha queda como 'interrumpido'")
+
+    app.state.cola = cola
     return app
+
+
+def detener(puerto: int) -> int:
+    url = f"http://127.0.0.1:{puerto}"
+    if not _responde("127.0.0.1", puerto):
+        print(f"No hay ninguna API abierta en el puerto {puerto}.")
+        return 0
+    try:                                                # en ese puerto podria haber otro programa
+        if requests.get(url + "/openapi.json", timeout=5).json()["info"]["title"] != "Escenas3D":
+            raise ValueError
+        requests.post(url + "/apagar", timeout=10).raise_for_status()
+    except (requests.RequestException, ValueError, KeyError, TypeError):
+        print(f"Lo que hay en el puerto {puerto} no es esta API, o no responde. No lo toco.")
+        return 1
+    fin = time.time() + 30
+    while time.time() < fin:
+        if not _responde("127.0.0.1", puerto):
+            print("API apagada.")
+            return 0
+        time.sleep(.3)
+    print("La API no se ha cerrado en 30 s. Cierra su ventana.")
+    return 1
 
 
 def main() -> int:
     import uvicorn
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--puerto", type=int, default=int(os.environ.get("ESCENAS3D_API_PUERTO", 8765)))
+    ap.add_argument("--detener", action="store_true", help="apaga la API que este abierta en ese puerto")
     a = ap.parse_args()
+    if a.detener:
+        return detener(a.puerto)
     if _responde("127.0.0.1", a.puerto):
         print(f"El puerto {a.puerto} ya esta en uso. Puede que la API ya este abierta: mira http://127.0.0.1:{a.puerto}/docs\n"
               "Si es otro programa, usa  Iniciar-API.cmd --puerto 8770")
         return 1
-    print(f"Escenas3D API en http://127.0.0.1:{a.puerto}  |  contrato y pruebas: http://127.0.0.1:{a.puerto}/docs  |  Ctrl+C para cerrar")
-    uvicorn.run(crear_app(), host="127.0.0.1", port=a.puerto, log_level="warning")
+    print(f"Escenas3D API en http://127.0.0.1:{a.puerto}  |  contrato y pruebas: http://127.0.0.1:{a.puerto}/docs  \n"
+          "Para apagarla: Ctrl+C, cerrar esta ventana o Detener-API.cmd. Una escena a medias se corta y queda como interrumpida.")
+    app = crear_app()
+    srv = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=a.puerto, log_level="warning", timeout_graceful_shutdown=3))
+    app.state.apagar = lambda: setattr(srv, "should_exit", True)
+    al_cerrar_ventana(app.state.cola.parar)
+    try:
+        srv.run()
+    except KeyboardInterrupt:
+        pass
+    print("API apagada.")
     return 0
 
 
