@@ -3,6 +3,8 @@
 El catalogo manda en ruta y plantilla para los tipos que conoce."""
 from __future__ import annotations
 
+import re
+import unicodedata
 from pathlib import Path
 
 import yaml
@@ -100,12 +102,23 @@ def normalizar(objetos: list[dict]) -> list[dict]:
     return list(res.values())
 
 
+def mencionados(texto: str) -> set[str]:
+    """Tipos del catalogo que nombra el texto del usuario. La palabra mas larga se lleva lo suyo: 'lampara de mesa' no es una mesa."""
+    t = " " + "".join(ch for ch in unicodedata.normalize("NFD", texto.lower()) if unicodedata.category(ch) != "Mn") + " "
+    res = set()
+    for p, tipo in sorted(((p, tipo) for tipo, c in CATALOGO.items() for p in c["palabras"]), key=lambda x: -len(x[0])):
+        t, n = re.subn(rf"\b{re.escape(p)}(?:e?s)?\b", "#", t)
+        if n:
+            res.add(tipo)
+    return res
+
+
 def vocabulario() -> list[dict]:
     """Sin LLM: probar todo el catalogo; la segmentacion descarta lo que no esta."""
     return [_entrada(t, t, c["consulta"], {"descripcion": c["consulta"] + (", any exposed metal frame is polished neutral silver chrome" if t in ("silla", "taburete") else "")}) | {"max": c["max"]} for t, c in CATALOGO.items()]
 
 
-def analizar(cerebro, imagenes: list[Path], carpeta: Path, log) -> dict:
+def analizar(cerebro, imagenes: list[Path], carpeta: Path, log, solo_texto: bool = False) -> dict:
     p = carpeta / "notas.txt"
     notas = p.read_text(encoding="utf-8", errors="ignore").strip() if p.exists() else ""
     manual = leer_json(carpeta / "objetos.json")
@@ -121,6 +134,11 @@ def analizar(cerebro, imagenes: list[Path], carpeta: Path, log) -> dict:
     if len(objetos) < 2:
         log("  objetos: sin lista del LLM; uso el vocabulario del catalogo")
         objetos, fuente = vocabulario(), "vocabulario"
+        ms = mencionados(" ".join(f.read_text(encoding="utf-8", errors="ignore") for f in sorted(carpeta.glob("*.txt"))))
+        for o in objetos:                              # sin foto del usuario, su texto es el inventario
+            o["mencion"] = 1 if o["tipo"] in ms else -1 if ms and solo_texto else 0
+        if ms:
+            log("  el texto nombra: " + ", ".join(sorted(ms)))
     hay = {o["tipo"] for o in objetos}
     for t in ARQUITECTURA:
         if t not in hay:

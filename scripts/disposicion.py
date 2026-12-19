@@ -5,6 +5,8 @@ Convencion: cada objeto se construye con la base centrada en el origen, ancho en
 """
 from __future__ import annotations
 
+import re
+
 import numpy as np
 
 import geometria as geo
@@ -19,6 +21,7 @@ def _eje(k: str) -> int:
 
 
 CATALOGO_SUB = {"figura": ["rooster", "owl", "bird", "cat", "dog", "rabbit", "elephant", "horse", "angel", "buddha", "human bust"]}
+ARQ = ("wall", "floor", "ceiling", "window")
 CLARO, DUDOSO = .82, .74      # sin LLM: a partir de CLARO el tipo se acepta; entre ambos, solo si no pisa a otro objeto
 
 
@@ -49,6 +52,10 @@ def depurar(dets: list[dict], objetos: list[dict], vocabulario: bool = False) ->
     alguna instancia clara despues de repartir; si no, se descarta y lo suyo vuelve a estar libre para los demas."""
     if not vocabulario:
         return _repartir(dets, objetos)
+    men = {o["consulta"]: o.get("mencion", 0) for o in objetos}
+    # lo que nombra el usuario gana los empates; si solo hay texto, lo que no nombra tiene que verse muy claro
+    dets = [{**d, "puntuacion": d["puntuacion"] + (.12 if men.get(d["etiqueta"], 0) > 0 else 0)} for d in dets
+            if men.get(d["etiqueta"], 0) >= 0 or d["puntuacion"] >= .92 or d["etiqueta"] in ARQ]
     while True:
         res = _repartir(dets, objetos, estricto=True)
         mejor: dict[str, float] = {}
@@ -89,6 +96,15 @@ def _repartir(dets: list[dict], objetos: list[dict], estricto: bool = False) -> 
             repetido = (m & otros).sum() > .35 * m.sum()
         if not repetido and sum(e["obj"] is d["obj"] for e in libres) < d["obj"]["max"]:
             libres.append(d)
+    if estricto:                                       # una estanteria o una mesita tambien parecen un armario
+        def pisa(d):
+            m = geo.cargar_mascara(d["mascara"])
+            return any(e["puntuacion"] >= max(CLARO, d["puntuacion"]) and (m & masc[e["mascara"]]).sum() > .65 * (m | masc[e["mascara"]]).sum()
+                       for e in libres)
+        res = [d for d in res if d["obj"].get("plantilla") != "armario" or not pisa(d)]
+        dentro = [masc[e["mascara"]] for e in libres if e["obj"].get("plantilla") == "estanteria"]
+        libres = [d for d in libres if d["obj"].get("tipo") != "cuadro"          # portadas de libros, no cuadros
+                  or not any((masc[d["mascara"]] & x).sum() > .7 * masc[d["mascara"]].sum() for x in dentro)]
     return res + libres
 
 
@@ -187,12 +203,48 @@ def _libre(d, m, c) -> dict | None:
             h, b = np.histogram(p[:, 2], 80)
             p = p[np.abs(p[:, 2] - b[np.argmax(h)]) < 0.05]
             cen, w, f, g = rect_minimo(p[:, :2])
-            return {"pos": [float(cen[0]), float(cen[1]), 0.0], "giro": g, "medidas": [w, f, float(np.median(p[:, 2]))]}
+            r = {"pos": [float(cen[0]), float(cen[1]), 0.0], "giro": g, "medidas": [w, f, float(np.median(p[:, 2]))]}
+            if re.search(r"\b(round|circular|redond[ao])\b", o.get("descripcion") or "") or _es_redonda(m, p[:, :2], c, r["medidas"][2]):
+                cen, di, _ = _circulo(m, c, r["medidas"][2])
+                r.update(pos=[*cen, 0.0], giro=0.0, medidas=[di, di, r["medidas"][2]], params={"redonda": True})
+            return r
+    extra = {}
+    if o["tipo"] == "planta" and lo[2] > .45:      # en un alfeizar o una repisa, no en el suelo
+        z0, alto = float(lo[2]), float(max(hi[2] - lo[2], .08))
+        tip, extra = tip * min(1.0, alto / tip[2]), {"apoyo": "sobre"}
     cen = (lo + hi) / 2                            # solo se ve la cara cercana: empujar el centro hacia atras
     v = cen[:2] - np.array(c["marco"]["t"])[:2]
     falta = max(0.0, min(tip[0], tip[1]) - float(np.min((hi - lo)[:2])))
     cen[:2] += v / max(np.linalg.norm(v), 1e-6) * falta / 2
-    return {"pos": [float(cen[0]), float(cen[1]), z0], "giro": 0.0, "medidas": [float(tip[0]), float(tip[1]), alto]}
+    return {"pos": [float(cen[0]), float(cen[1]), z0], "giro": 0.0, "medidas": [float(tip[0]), float(tip[1]), alto], **extra}
+
+
+def _contorno_tablero(m, c, z) -> np.ndarray:
+    """Borde superior de la mascara (por columnas) llevado al plano del tablero."""
+    xs = np.where(m.any(0))[0]
+    return rayo_plano(xs + .5, m.argmax(0)[xs] + .5, c, 2, z)[:, :2]
+
+
+def _circulo(m, c, z) -> tuple[list[float], float, float]:
+    """Circulo del tablero (centro, diametro, error relativo). Lo que hay encima tapa parte del borde: se descarta lo que peor encaja."""
+    q = _contorno_tablero(m, c, z)
+    q = q[np.isfinite(q).all(1)]
+    v = np.ones(len(q), bool)
+    for _ in range(12):
+        (a, b, k), *_ = np.linalg.lstsq(np.column_stack([2 * q[v], np.ones(v.sum())]), (q[v] ** 2).sum(1), rcond=None)
+        r = float(np.sqrt(max(k + a * a + b * b, 1e-4)))
+        e = np.abs(np.linalg.norm(q - [a, b], axis=1) - r)
+        v = e <= np.percentile(e, 65)
+    return [float(a), float(b)], 2 * r, float(np.percentile(e, 60) / (2 * r))
+
+
+def _es_redonda(m, p, c, z) -> bool:
+    """El borde de atras del tablero sigue un circulo claramente mejor que una esquina o una recta."""
+    if m.any(0).sum() < 30:
+        return False
+    _, di, err = _circulo(m, c, z)
+    lado = float(np.ptp(np.percentile(p, [2, 98], axis=0), axis=0).max())
+    return bool(err < .04 and .75 * lado < di < 1.5 * lado)
 
 
 def _plano(d, m, c) -> dict | None:

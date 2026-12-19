@@ -146,7 +146,7 @@ def preparar(c: Ctx) -> dict:
 def analizar(c: Ctx) -> dict:
     ent = leer_json(c.tmp / "entrada.json")
     vistas = [c.referencia] + [Path(p) for p in ent["imagenes"][1:]]
-    r = analisis.analizar(c.cerebro, vistas, c.entrada, c.log)
+    r = analisis.analizar(c.cerebro, vistas, c.entrada, c.log, ent["origen"] == "texto")
     guardar_json(c.tmp / "analisis.json", r)
     c.log(f"  {len(r['objetos'])} tipos de objeto a buscar (fuente: {r['fuente']})")
     return {"fuente": r["fuente"], "tipos": [o["id"] for o in r["objetos"]] if r["fuente"] != "vocabulario" else len(r["objetos"])}

@@ -570,3 +570,42 @@ def test_rellenar_repitiendo_continua_el_dibujo():
     t[150:190, :300, :3], t[150:190, :300, 3] = 0, 0
     r = mt.rellenar_repitiendo(t, 4)
     assert np.corrcoef(r[150:190, 8:290, 0].ravel(), d[150:190, 8:290].ravel())[0, 1] > .8
+
+
+def test_mesa_redonda_se_distingue_de_la_cuadrada():
+    import disposicion as D
+    import numpy as np
+    from PIL import Image, ImageDraw
+    c = {"W": 800, "H": 800, "f": 800.0}
+    # camara a 1.4 m mirando a +Y, 20 grados hacia abajo (x derecha, y abajo, z delante -> habitacion)
+    a = np.radians(20)
+    R = np.array([[1, 0, 0], [0, -np.sin(a), np.cos(a)], [0, -np.cos(a), -np.sin(a)]])
+    c["marco"] = {"R": R, "t": np.array([0, -2.0, 1.4])}
+
+    def mascara(p2, z=.5):
+        q = (np.column_stack([p2, np.full(len(p2), z)]) - c["marco"]["t"]) @ R
+        im = Image.new("L", (800, 800))
+        ImageDraw.Draw(im).polygon([(800 * x / w + 400, 800 * y / w + 400) for x, y, w in q], fill=255)
+        return np.asarray(im) > 127
+    t = np.linspace(0, 2 * np.pi, 60, endpoint=False)
+    red = np.column_stack([np.cos(t), np.sin(t)]) * .3
+    assert D._es_redonda(mascara(red), red, c, .5)
+    for g in (0, 15, 30, 45):
+        s = np.radians(g)
+        cu = np.array([[-.3, -.3], [.3, -.3], [.3, .3], [-.3, .3]]) @ np.array([[np.cos(s), np.sin(s)], [-np.sin(s), np.cos(s)]])
+        assert not D._es_redonda(mascara(cu), cu, c, .5), g
+
+
+def test_el_texto_hace_de_inventario(tmp_path):
+    import analisis
+    t = "Un sillón de cuero, una mesita redonda con una lampara de mesa y dos plantas; estantería con libros"
+    assert analisis.mencionados(t) == {"sillon", "mesa_centro", "lampara", "planta", "estanteria"}
+    (tmp_path / "descripcion.txt").write_text(t, encoding="utf-8")
+
+    class SinLLM:
+        def preguntar(self, *a, **k):
+            return None
+    r = {o["tipo"]: o.get("mencion", 0) for o in analisis.analizar(SinLLM(), [], tmp_path, print, True)["objetos"]}
+    assert r["sillon"] == 1 and r["silla"] == -1
+    r = {o["tipo"]: o.get("mencion", 0) for o in analisis.analizar(SinLLM(), [], tmp_path, print, False)["objetos"]}
+    assert r["silla"] == 0
