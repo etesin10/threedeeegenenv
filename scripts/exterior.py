@@ -636,7 +636,7 @@ def materiales_objeto(o: dict, img, bib, destino) -> tuple[dict, dict]:
         mats["flor"] = {"color": aclarar(f[s >= np.percentile(s, 40)].mean(0), 1.4), "rug": .6}
         par["flor"] = float(np.clip(flor.mean() * 1.3, .1, .95))
     if o["tipo"] == "mata_fina":
-        par.update(espigas=True, flor=0, hojas=2600)
+        par.update(espigas=True, flor=0, hojas=5000)
     if o["tipo"] == "lavanda":
         par["espigas"] = True
         par.setdefault("flor", .3)

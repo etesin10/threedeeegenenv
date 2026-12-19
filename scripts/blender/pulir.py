@@ -122,7 +122,7 @@ def jarron(o):
     piezas = [_nueva("vidrio_jarron", vs, fs, {"color": [.93, .97, .96], "rug": .02, "transmision": 1.0})]
     vs, fs, rng = [], [], np.random.default_rng(3)         # tallos: se cruzan en el cuello y se abren abajo
     cuello = float(np.interp(z, zs, rs)) - 2 * g
-    for s in range(9):
+    for s in range(6):
         a0, a1 = rng.uniform(0, 6.28), rng.uniform(0, 6.28)
         p0 = np.array([c[0] + .6 * cuello * math.cos(a0), c[1] + .6 * cuello * math.sin(a0), base + z + .01])
         rb = max(.55 * rs[2], .004)
@@ -134,7 +134,7 @@ def jarron(o):
             p = np.array([*(c + d * min(1, lim / max(np.hypot(*d), 1e-5))), p[2]])
             vs += [(p[0] + gr * math.cos(t), p[1] + gr * math.sin(t), p[2]) for t in np.arange(6) * math.pi / 3]
         fs += [(m0 + i * 6 + j, m0 + i * 6 + (j + 1) % 6, m0 + (i + 1) * 6 + (j + 1) % 6, m0 + (i + 1) * 6 + j) for i in range(2) for j in range(6)]
-    piezas.append(_nueva("tallos", vs, fs, {"color": [.30, .42, .16], "rug": .6}))
+    piezas.append(_nueva("tallos", vs, fs, {"color": [.42, .55, .26], "rug": .6}))
     print(f"  jarron de vidrio hasta {z * 100:.0f} cm")
     return piezas
 

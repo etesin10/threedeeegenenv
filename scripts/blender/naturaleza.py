@@ -121,12 +121,12 @@ def mata(w, d, h, p):
     """Mata de hojas largas (gramineas, agapantos) o espigas finas (lavanda: puntas en 'flor')."""
     rng = np.random.default_rng(p.get("semilla", 0))
     lav = bool(p.get("espigas"))
-    n = int(p.get("hojas", 1500 if lav else 520))
+    n = int(p.get("hojas", 3200 if lav else 520))
     a = rng.uniform(0, 2 * np.pi, n)
     if lav:                                                 # sale de una cupula tupida
         B, N = _cupula(rng, n, w * .8, d * .8, h * .68, 2.2)
-        D = _unit(N * .5 + [0, 0, .9] + rng.normal(size=(n, 3)) * .14)
-        largo, ancho, curva = h * rng.uniform(.2, .42, n), np.full(n, max(.008, h * .016)), .12
+        D = _unit(N * .8 + [0, 0, .75] + rng.normal(size=(n, 3)) * .2)
+        largo, ancho, curva = h * rng.uniform(.14, .32, n), np.full(n, max(.006, h * .013)), .10
     else:
         r = rng.random(n) ** .6
         B = np.stack([np.cos(a) * r * w * .16, np.sin(a) * r * d * .16, np.zeros(n)], 1)
@@ -207,7 +207,10 @@ def conifera(w, d, h, p):
     if len(PP) > tope:
         k = rng.choice(len(PP), tope, replace=False)
         PP, DD, NN, LL = PP[k], DD[k], NN[k], LL[k] * 1.15
-    V, F = _hojas(PP, DD, _unit(NN), LL * rng.uniform(.85, 1.2, len(PP)), .062)
+    r = 3                                                   # cada ramilla, un abanico de agujas finas
+    PP, NN, LL = (np.repeat(x, r, 0) for x in (PP, NN, LL))
+    DD = _unit(np.repeat(_unit(DD), r, 0) + rng.normal(size=PP.shape) * .42)
+    V, F = _hojas(PP, DD, _unit(NN), LL * rng.uniform(.55, .95, len(PP)), .026)
     return _por_tonos(rng, V, F, "acicula", pesos=[.38, .42, .2]) + [_ramas(segs)]
 
 
