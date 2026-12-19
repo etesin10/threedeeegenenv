@@ -14,6 +14,8 @@
 ### Entrada: `01_entrada\<nombre>\`
 - `referencia.png`: la vista principal. Las demás imágenes se tratan como vistas extra y solo ayudan al LLM a listar objetos.
 - Sin imágenes, un `.txt` con la descripción: FLUX.2 genera la foto y el flujo sigue igual.
+  Sin LLM, el texto hace además de inventario: nombra cada mueble ("sillón", "mesita redonda", "lámpara de mesa") y búscalo en
+  `scripts/catalogo.yaml`; lo que no nombras solo entra si se ve muy claro.
 - Opcional: `notas.txt` (indicaciones), `objetos.json` (lista de objetos a mano, manda sobre todo lo demás) y
   `objetos\<tipo>.png` (referencia propia de un objeto).
 
