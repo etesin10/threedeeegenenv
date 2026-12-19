@@ -14,6 +14,7 @@ Opciones: `Escena.cmd --escena mi_escena --llm ninguno --revision pausas`.
 - **Cerebro intercambiable**: `--llm lmstudio | ninguno | openai | claude | ollama | openrouter | gemini`, o cualquier servidor compatible
   con OpenAI que añadas en `config.yaml`. Las claves van solo en variables de entorno.
 - **Con o sin agente**: funciona solo, o lo lleva Claude Code, Codex u OpenCode (`/generar_escena`) siguiendo `AGENTS.md`.
+- **Desde otros programas**: `Iniciar-API.cmd` abre una API local con cola y descargas. Guía: [docs/api.md](docs/api.md).
 - **Unreal**: en el editor, *Tools > Execute Python Script* y elige `salida\mi_escena\importar_en_unreal.py`.
 
 Cómo funciona, tiempos y limitaciones: [docs/escenas.md](docs/escenas.md). Estado del proyecto: [HANDOFF.md](HANDOFF.md).
