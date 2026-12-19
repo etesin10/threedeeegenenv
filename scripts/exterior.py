@@ -470,7 +470,7 @@ def color_coche(img, m) -> str:
     me = geo.erosionar(m, 2)
     ys = np.where(me)[0]
     p = img[me].astype(float)[ys < np.percentile(ys, 78)] / 255
-    rojo = (p[:, 0] > 1.5 * p[:, 1]) & (p[:, 0] > 1.5 * p[:, 2]) & (p[:, 0] > .3)
+    rojo = (p[:, 0] > 1.25 * p[:, 1]) & (p[:, 0] > 1.25 * p[:, 2]) & (p[:, 0] > .3)
     if rojo.mean() > .28:
         return "rojo"
     l = p.max(1)
@@ -614,6 +614,9 @@ def materiales_objeto(o: dict, img, bib, destino) -> tuple[dict, dict]:
     if o["plantilla"] in ("arbol", "conifera"):        # entre las hojas se cuela el cielo: azul o casi blanco
         s = (p[:, 2] < .88 * p.max(1)) | (p.mean(1) < .35)
         p = p[s] if s.sum() > 60 else p
+        if o["plantilla"] == "arbol":                  # cada pixel mezcla hoja y cielo: los de mas color son los mas limpios
+            sat = (p.max(1) - p.min(1)) / np.maximum(p.max(1), .05)
+            p = p[sat >= np.percentile(sat, 60)] * .8
     lum = p.mean(1)
     flor = np.zeros(len(p), bool)
     if o["tipo"] in ("arbusto_flor", "arbusto", "seto", "lavanda"):     # rojos, rosas y morados que no son hoja

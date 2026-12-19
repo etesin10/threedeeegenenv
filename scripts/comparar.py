@@ -46,9 +46,10 @@ def medir(ref: Path, render: Path, ids_png: Path, ids: dict, e: dict) -> dict:
     por = {o["instancia"]: o for o in e["objetos"]}
     col, solape = {}, {}
     tapado = None
-    if e.get("exterior"):                              # fachadas y suelos se comparan solo donde la foto no tiene nada delante
+    ext = bool(e.get("exterior"))
+    if ext:                                            # fachadas y suelos se comparan solo donde la foto no tiene nada delante
         tapado = np.zeros(I.shape, bool)
-        for f in {o["mascara"] for o in e["objetos"]}:
+        for f in {o["mascara"] for o in e["objetos"]} | {str(f) for f in [Path(ids_png).parent / "cielo.png"] if f.exists()}:
             tapado |= np.asarray(Image.open(f).convert("L").resize((R.shape[1], R.shape[0]))) > 127
     for n, m in grupos.items():
         z = m
@@ -64,7 +65,8 @@ def medir(ref: Path, render: Path, ids_png: Path, ids: dict, e: dict) -> dict:
             s = z & (_sat(F) > .25) & (_sat(R) > .25)
             z = s if s.sum() > .25 * z.sum() else z
         if z.sum() >= 25:
-            col[n] = {"foto": mt.a_lineal(F[z]).mean(0), "render": mt.a_lineal(R[z]).mean(0), "px": int(z.sum())}
+            media = (lambda x: np.median(x, 0)) if ext and n.startswith("M_arq_") else (lambda x: x.mean(0))   # un rotulo o un reflejo no son la pared
+            col[n] = {"foto": media(mt.a_lineal(F[z])), "render": media(mt.a_lineal(R[z])), "px": int(z.sum())}
     err = [(np.abs(mt.a_srgb(c["foto"]) - mt.a_srgb(c["render"])).mean(), c["px"] ** .5) for c in col.values()]
     return {"colores": col, "solape": solape, "solape_medio": round(float(np.mean(list(solape.values()) or [0])), 3),
             "error_color": round(float(np.average([a for a, _ in err], weights=[b for _, b in err])), 4) if err else 1.0,
@@ -128,7 +130,8 @@ def igualar_luces(c, e: dict, r: dict, ids: dict) -> dict[str, float]:
         zonas.append((tipo.get(n, n), m))
     f = resolver_luces(capas, foto, zonas)
     for k, v in f.items():
-        e["luz"][k] = float(np.clip(e["luz"].get(k, 1.0) * v, .05, 12))
+        lim = {"sol": (.7, 3), "cielo": (.4, 1.6)}.get(k, (.05, 12)) if e.get("exterior") else (.05, 12)   # fuera manda el sol
+        e["luz"][k] = float(np.clip(e["luz"].get(k, 1.0) * v, *lim))
     return f
 
 
@@ -143,6 +146,8 @@ def corregir(c, e: dict, r: dict, primera: bool) -> bool:
     cw = np.cumsum(w[orden])
     g = float(q.mean(1)[orden][np.searchsorted(cw, cw[-1] / 2)])   # mediana ponderada
     luz["exposicion"] = float(np.clip(luz.get("exposicion", 0) + .8 * g / np.log(2), -4, 5))
+    if primera and e.get("exterior"):                  # el sol ya tiene su color
+        return True
     if primera:
         tono = np.average(q - q.mean(1, keepdims=True), axis=0, weights=w)
         for k, base in (("color_interior", [1, .93, .82]), ("color_ventana", [1, .90, .74])):
@@ -163,7 +168,7 @@ def corregir(c, e: dict, r: dict, primera: bool) -> bool:
                 f = _factor(q)
                 if np.abs(f - 1).max() >= .03:
                     _escalar(c, m, f, c.salida / "objetos" / "arquitectura" / "texturas")
-        elif n in por and v["px"] >= 60 and por[n].get("clase") != "coche":   # la pintura de los coches ya es la de la foto
+        elif n in por and v["px"] >= 60 and por[n].get("clase") != "coche" and por[n]["plantilla"] != "arbol":   # pintura ya puesta; copas con cielo detras
             o = por[n]                                  # los muebles de un mismo juego comparten correccion
             clave = "armario" if o["tipo"].startswith("armario") else o["tipo"] if o["ruta_real"] != "trellis" else o["asset"]
             grupos.setdefault(clave, []).append((o["asset"], v))

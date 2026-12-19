@@ -552,8 +552,10 @@ def _revestimiento(c: Ctx, img, m, e, y, s, d: Path, nombre: str) -> dict:
     for lado in (4.0, 3.0, 2.2, 1.5):
         for u in np.arange(s["u0"], s["u1"] - lado + .01, lado / 4):
             for z in np.arange(max(.4, y["z0"] or 0), np.interp(u + lado / 2, pf[:, 0], pf[:, 1]) - lado - .3, lado / 4):
-                a = (_foto_fachada(img, m, e, y, (u, u + lado, z, z + lado), 40)[..., 3] > 127).mean()
-                nota = a ** 6 * lado ** .6
+                t = _foto_fachada(img, m, e, y, (u, u + lado, z, z + lado), 40)
+                a = (t[..., 3] > 127).mean()
+                raro = np.abs(t[..., :3] / 255 - np.array(s["color"])).mean()   # ventanas o barandillas que no se detectaron
+                nota = a ** 6 * lado ** .6 * np.exp(-12 * raro)
                 if mejor is None or nota > mejor[0]:
                     mejor = (nota, u, z, lado, a)
     base = c.bib.familia("tablas", s["color"], d)
@@ -571,7 +573,8 @@ def _revestimiento(c: Ctx, img, m, e, y, s, d: Path, nombre: str) -> dict:
         tex.save(crudo)
         f = mt.tenir(crudo, s["color"], d / f"T_{nombre}.jpg")
         c.log(f"    {nombre}: revestimiento sacado de la foto ({lado:.1f} m)")
-        return {"color": s["color"], "tex": {"base": str(f)}, "escala_m": lado * .82, "rug": .85, "origen": "foto + FLUX"}
+        return {"color": s["color"], "tex": {"base": str(f)}, "rug": .85, "origen": "foto + FLUX",
+                "escala_m": max(lado, 3) * .45}                # FLUX dibuja las tablas mas anchas de lo que son
     except Exception as ex:
         c.log(f"    {nombre}: {type(ex).__name__}: {str(ex)[:150]}; uso {base.get('origen', 'color liso')}")
         return base
@@ -817,7 +820,9 @@ def revisar(c: Ctx, ronda: int) -> dict:
             sig = "ensamblar"
     elif not r:
         s = (e.get("metricas") or {}).get("solape", {})
-        r = {"puntuacion": round(10 * float(np.mean(list(s.values()) or [0])), 1), "resumen": "revision por reglas (solape de siluetas)",
+        peso = {o["instancia"]: o["area"] ** .5 for o in e["objetos"]}   # entre 150 cosas, las lejanas cuentan poco
+        media = np.average(list(s.values()), weights=[peso.get(k, 1) for k in s]) if s and e.get("exterior") else np.mean(list(s.values()) or [0])
+        r = {"puntuacion": round(10 * float(media), 1), "resumen": "revision por reglas (solape de siluetas)",
              "problemas": [f"{k}: solape {v:.2f}" for k, v in s.items() if v < .35]}
     c.log(f"  revision {ronda + 1}: {r.get('puntuacion')}/10, {str(r.get('resumen'))[:120]} -> {hechas or 'sin cambios'}")
     c.informe["puntuacion"] = r.get("puntuacion")

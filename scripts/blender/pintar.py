@@ -44,7 +44,9 @@ for t in json.loads(Path(sys.argv[sys.argv.index("--") + 1]).read_text(encoding=
         w = np.clip((Y - .13) / .14, 0, 1) * np.clip((.26 - sat) / .10, 0, 1)
         claro = float(np.median(Y[w > .8])) if (w > .8).any() else .5
         nuevo = lin(np.array(t["color"])) * np.clip(Y / claro, .25, 1.5)[:, None]
-        px[:, :3] = srgb(l + w[:, None] * (nuevo - l))
+        vidrio = (px[:, 0] < .86 * px[:, 2]) & (sat > .22) & (mx > .15)   # lunas celestes: cristal tintado
+        l = np.where(vidrio[:, None], np.array([.012, .014, .017]), l)
+        px[:, :3] = srgb(l + (w * ~vidrio)[:, None] * (nuevo - l))
         im.pixels.foreach_set(px.ravel())
         im.update()
         im.pack()

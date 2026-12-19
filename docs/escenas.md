@@ -50,6 +50,18 @@ El dibujo del grafo está en [grafo.md](grafo.md).
 
 Los modelos generados se guardan en `library\objetos` y se reutilizan si la referencia y los ajustes no cambian.
 
+### Exteriores
+El flujo decide solo si la foto es un exterior: lo dice el LLM o, sin él, el cielo que encuentra SAM 3. Cambia lo siguiente:
+
+| Parte | Cómo se hace |
+|---|---|
+| Terreno | Malla con asfalto, césped, tierra y acera donde los ve SAM 3, a su altura, con materiales de Poly Haven al color de la foto |
+| Edificio principal | Fachadas medidas con MoGe-2: muros con huecos, ventanas con vidrio, portones y tejado. El revestimiento sale de la foto con FLUX.2 |
+| Edificios lejanos | Un volumen sencillo con la foto de su fachada |
+| Árboles, arbustos, rocas, señales | Modelos propios (`scripts/blender/naturaleza.py`), en segundos. Pocos modelos repetidos a distinto tamaño |
+| Coches | Un modelo de TRELLIS.2 por tipo (turismo, SUV, pickup), en plata, y copias pintadas del color de cada coche |
+| Cielo y sol | HDRI CC0 de Poly Haven, con una luz de sol en la misma dirección |
+
 ### Memoria
 El LLM y ComfyUI no caben a la vez, así que el flujo los alterna. Al terminar vuelve a cargar en LM Studio lo que había.
 No lances dos escenas a la vez.
@@ -110,14 +122,16 @@ No crea luces: ilumina el nivel a tu gusto.
 
 ## Limitaciones
 - Una sola foto: lo que no se ve se inventa o queda vacío (detrás de la cámara, el otro lado de los muebles).
-- Pensado para interiores con suelo y al menos una pared visibles. Los exteriores no se han probado.
+- Interiores: hace falta ver suelo y al menos una pared. Exteriores: suelo y algo de cielo; probado con una sola foto.
+- En exteriores, los coches son 2 o 3 modelos repetidos con distinto color, no cada coche de la foto. Lo que está tras el edificio no existe.
 - Los tamaños salen de una estimación: cuenta con un margen de algunos centímetros.
-- El vidrio de los objetos generados por TRELLIS.2 sale opaco.
+- El vidrio de TRELLIS.2 sale opaco. Los jarrones se rehacen en vidrio; vasos, botellas y lunas de los coches siguen opacos.
+- El vidrio transparente se ve en Blender y en el GLB. El FBX no guarda esa propiedad: en Unreal hay que asignar un material de vidrio.
 - Las plantillas imitan el tipo de mueble, no cada detalle del original.
 - Varias vistas no se fusionan en 3D.
 - La lista de objetos del LLM cambia un poco de una vez a otra: en la última corrida se dejó el enchufe. Para fijarla, escribe `objetos.json`.
-- Las lámparas no dan luz: la iluminación se ajusta al conjunto de la foto.
-- Por la ventana solo se ve claridad, no el paisaje.
+- Una lámpara da luz solo si en la foto se ve encendida (la pantalla es de lo más claro de la imagen).
+- El paisaje de la ventana lo completa FLUX.2 a partir de lo poco que se ve: es verosímil, no exacto.
 
 ## Opciones sin hacer
 - **Comfy Tatami** para materiales PBR: no se instaló. Espacio hay de sobra, pero exige una descarga grande que necesita tu permiso, y no se ha comprobado si funciona en ROCm.

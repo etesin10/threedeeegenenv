@@ -284,7 +284,7 @@ for o in E["objetos"]:                                  # lamparas encendidas: p
         C_LUZ.objects.link(ob)
         S.objects[o["instancia"]].visible_shadow = False    # la luz atraviesa la pantalla
 S.view_settings.view_transform = "AgX"
-S.view_settings.look = "AgX - Medium High Contrast"
+S.view_settings.look = "AgX - High Contrast" if EXT else "AgX - Medium High Contrast"
 S.view_settings.exposure = luz.get("exposicion", 0.0)
 
 # ------------------------------------------------------------------ salida
@@ -360,7 +360,7 @@ elif MODO == "render":
     bpy.ops.render.render(write_still=True)
     (DST / "ids.json").write_text(json.dumps(ids), encoding="utf-8")
 else:
-    util.motor(S, R["motor"], R["muestras"], res)
+    util.motor(S, R["motor"], R["muestras"], tuple(round(x * 1.8) // 2 * 2 for x in res) if EXT else res)   # muchas cosas pequenas a lo lejos
     S.render.filepath = str(DST / "render_final.png")
     nombre = E["nombre"]
     bpy.ops.wm.save_as_mainfile(filepath=str(DST / "escena.blend"), compress=True)
@@ -372,7 +372,7 @@ else:
     p = Vector((x1 - .35, y0 + .9, 1.75))
     c2.location, c2.data.lens = p, 22
     if EXT:                                             # a vuelo de pajaro, desde un lado
-        p = Vector((centro.x + 16, t.y - 5, t.z + 11))
+        p = Vector((centro.x + 16, E["camara"][1][3] - 5, E["camara"][2][3] + 11))
         c2.location, c2.data.lens, centro = p, 24, centro + Vector((-2, 6, 0))
     c2.rotation_euler = (centro - p).to_track_quat("-Z", "Y").to_euler()
     S.camera = c2

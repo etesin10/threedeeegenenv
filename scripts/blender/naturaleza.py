@@ -105,10 +105,10 @@ def arbusto(w, d, h, p):
     hoja = float(np.clip(p.get("hoja", .05), .02, .2))
     n = int(np.clip(area / hoja ** 2 * 5, 900, p.get("max_hojas", 8000)))
     hoja = max(hoja, (area * 4.2 / n) ** .5)                # menos hojas, mas grandes: siempre cubre
-    P, N = _cupula(rng, n, w * .92, d * .92, h * .93, sq)
+    P, N = _cupula(rng, n, w * .92, d * .92, h * .93, sq, .22 if sq < 3 else .1)
     D = _unit(N * .7 + rng.normal(size=(n, 3)) * .55 + [0, 0, .35])
     V, F = _hojas(P, D, _unit(N + rng.normal(size=(n, 3)) * .5), hoja * rng.uniform(.8, 1.5, n), hoja * rng.uniform(.5, .8, n))
-    res = [_nucleo(w, d, h, .84, sq)]
+    res = [_nucleo(w, d, h, .74 if sq < 3 else .84, sq)]
     es = rng.random(n) < flor * np.clip(.4 + 1.2 * P[:, 2] / h, 0, 1.3)
     res += _por_tonos(rng, V, F[~es], "hojas", pesos=[.3, .45, .25])
     if es.any():

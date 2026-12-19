@@ -59,7 +59,7 @@ def correr():
     pr = bpy.context.preferences.addons["cycles"].preferences if "cycles" in bpy.context.preferences.addons else None
     disp = (pr.compute_device_type, [(d.id, d.type, d.use) for d in pr.devices]) if pr else None
     sucio = bpy.context.preferences.is_dirty
-    ajenos = {{k: sys.modules.pop(k) for k in ("util", "plantillas") if k in sys.modules}}
+    ajenos = {{k: sys.modules.pop(k) for k in ("util", "plantillas", "naturaleza", "exterior_bl") if k in sys.modules}}
     os.environ["ESCENAS3D_MCP"] = {token!r}
     sys.argv = ["blender", "--"] + json.loads({args!r})
     try:
@@ -72,7 +72,7 @@ def correr():
     finally:
         sys.argv = argv0
         os.environ.pop("ESCENAS3D_MCP", None)
-        for k in ("util", "plantillas"):
+        for k in ("util", "plantillas", "naturaleza", "exterior_bl"):
             sys.modules.pop(k, None)
         sys.modules.update(ajenos)
         while carpeta in sys.path:

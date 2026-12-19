@@ -29,7 +29,7 @@ FAMILIAS = {
     "ladrillo": (["red_brick_03", "brick_wall_04"], 2.0, .85, 0, False),
     "asfalto": (["clean_asphalt", "asphalt_04"], 3.0, .92, 0, False),
     "cesped": (["leafy_grass", "sparse_grass"], 1.6, .95, 0, False),
-    "tierra": (["brown_mud_03", "farm_soil"], 1.8, .95, 0, False),
+    "tierra": (["farm_soil", "brown_mud_03"], 1.8, .95, 0, False),
     "acera": (["concrete_floor_worn_001", "rough_concrete"], 2.0, .85, 0, False),
     "grava": (["gravel_concrete_03"], 1.5, .95, 0, False),
     "roca": (["rock_boulder_dry", "rock_face_03"], 1.2, .9, 0, False),
