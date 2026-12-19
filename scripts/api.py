@@ -30,7 +30,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from api_cola import ETAPAS, Cola  # noqa: E402
 from api_procesos import al_cerrar_ventana  # noqa: E402
-from comun import Turno, cargar_config, config_p3d, slug  # noqa: E402
+from comun import Turno, cargar_config, slug  # noqa: E402
 
 MAX_FOTOS, MAX_MB, MAX_PX = 8, 30, 60_000_000
 FORMATOS = {"PNG": ".png", "JPEG": ".jpg", "WEBP": ".webp"}
@@ -352,7 +352,7 @@ def crear_app(cola: Cola | None = None, cfg: dict | None = None) -> FastAPI:
         ts = cola.lista(500)
         exe = Path(bl["exe"]).exists()
         libre = shutil.disk_usage(cola.salida).free / 2 ** 30
-        return Salud(ok=exe and libre > 5, comfyui=_http(config_p3d(cfg)["comfyui"]["url"] + "/system_stats"),
+        return Salud(ok=exe and libre > 5, comfyui=_http(cfg["comfyui"]["url"] + "/system_stats"),
                      lmstudio=_http(cfg["llm"]["proveedores"]["lmstudio"]["base_url"] + "/models"), blender=exe,
                      blender_abierto=_responde(bl.get("mcp_host", "127.0.0.1"), int(bl.get("mcp_puerto", 9876))),
                      ocupado=any(t["estado"] == "ejecutando" for t in ts) or not cola.libre(),

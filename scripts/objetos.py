@@ -1,7 +1,7 @@
 """Etapas 2 y 4: referencia limpia por objeto y construccion de cada modelo.
 
 Rutas: plantilla (Blender parametrico) | plano/tela (geometria simple + foto rectificada) |
-       trellis (FLUX.2 edita el recorte -> TRELLIS.2 -> limpieza de Pipeline3D) |
+       trellis (FLUX.2 edita el recorte -> TRELLIS.2 -> limpieza en Blender) |
        codigo (el LLM escribe el modelo; si no hay LLM o falla dos veces -> trellis)
 Los resultados van a library/objetos/<tipo>_<hash> y se reutilizan entre escenas.
 """
@@ -157,7 +157,7 @@ def generar_referencias(ctx, tareas: list[dict], img: Image.Image, carpeta: Path
     import workflows
     from checks import check_reference
     from comfy_client import Comfy
-    cfg = ctx.cfg_p3d
+    cfg = ctx.cfg
     pend = tareas
     for ronda in range(2):
         if not pend:
@@ -226,10 +226,10 @@ def _revisar_hoja(ctx, tareas, carpeta) -> list[dict]:
 
 # ------------------------------------------------------------------ TRELLIS
 def generar_trellis(ctx, t: dict, carpeta: Path) -> dict:
-    """Referencia -> malla texturizada, reutilizando el workflow y la limpieza de Pipeline3D."""
+    """Referencia -> malla texturizada, pasada por la limpieza de Blender y guardada en la biblioteca."""
     import workflows
     from checks import check_mesh
-    cfg = copy.deepcopy(ctx.cfg_p3d)
+    cfg = copy.deepcopy(ctx.cfg)
     alto = max(t["medidas"][2], .02)
     tam = "grande" if max(t["medidas"]) > .7 else "mediano" if max(t["medidas"]) > .25 else "pequeno"
     tri = ctx.cfg["objetos"]["triangulos"][tam]
@@ -258,13 +258,13 @@ def generar_trellis(ctx, t: dict, carpeta: Path) -> dict:
             ultimo = str(e)[:200]
             ctx.log(f"    TRELLIS fallo en {t['asset']}: {ultimo}")
             continue
-        prob, _ = check_mesh(g[-1], {**cfg, "motor_3d": "trellis"})
+        prob, _ = check_mesh(g[-1], cfg)
         ctx.log(f"    {t['asset']}: TRELLIS {time.time() - t0:.0f} s {prob or ''}")
         if prob and n < ctx.cfg["agente"]["max_reintentos_objeto"]:
             ultimo = "; ".join(prob)
             continue
         lib = D_LIB / "objetos" / clave
-        cmd = [ctx.cfg["blender"]["exe"], "-b", "--factory-startup", "-P", str(Path(ctx.cfg["pipeline3d"]) / "scripts/blender_cleanup.py"), "--",
+        cmd = [ctx.cfg["blender"]["exe"], "-b", "--factory-startup", "-P", str(Path(__file__).parent / "blender" / "limpiar_malla.py"), "--",
                str(g[-1]), str(lib), t["asset"], str(alto * 100), str(int(tri * 1.2)), "1", "1", "35"]
         r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=ctx.cfg["blender"]["timeout_s"])
         (D_LOG / f"limpieza_{t['asset']}.log").write_text(r.stdout + r.stderr, encoding="utf-8")

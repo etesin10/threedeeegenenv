@@ -13,3 +13,6 @@ logs/*
 *.safetensors
 .env
 *.key
+config.local.yaml
+*.log
+*.db

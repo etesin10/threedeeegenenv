@@ -108,7 +108,7 @@ class GestorLMStudio:
 
     def __init__(self, lms: str, log=print, contexto=16384):
         self.lms, self.log, self.ctx = lms, log, contexto
-        self.activo = Path(lms).exists()
+        self.activo = bool(lms) and Path(lms).exists()
 
     def _run(self, *a, timeout=900) -> str:
         r = subprocess.run([self.lms, *a], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
@@ -179,7 +179,7 @@ class Cerebro:
             if self.proveedor not in self.cfg["proveedores"]:
                 raise SystemExit(f"Proveedor '{self.proveedor}' no definido en config.yaml (llm.proveedores)")
             self.prov = self.cfg["proveedores"][self.proveedor]
-        self.lm = GestorLMStudio(lms_exe or str(Path.home() / ".lmstudio/bin/lms.exe"), log,
+        self.lm = GestorLMStudio(lms_exe or "", log,
                                  (self.prov or {}).get("contexto", 16384))
 
     @property

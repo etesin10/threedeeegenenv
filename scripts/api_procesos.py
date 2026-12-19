@@ -130,8 +130,7 @@ def limpiar_comfy(url: str, log=print) -> None:
 
 def main() -> int:
     from cerebro import GestorLMStudio
-    from comun import Turno, cargar_config, config_p3d
-    from pathlib import Path
+    from comun import Turno, cargar_config
 
     def log(m):
         print(time.strftime("[%Y-%m-%d %H:%M:%S] "), m, flush=True)
@@ -141,11 +140,11 @@ def main() -> int:
             log("hay otra escena en marcha: ella se ocupara de LM Studio")
             return 0
         time.sleep(.2)
-    cfg, p3d = cargar_config(), config_p3d(cargar_config())
-    limpiar_comfy(p3d["comfyui"]["url"], log)
+    cfg = cargar_config()
+    limpiar_comfy(cfg["comfyui"]["url"].rstrip("/"), log)
     if GestorLMStudio.ESTADO.exists():                  # solo si la escena habia cambiado el modelo
         time.sleep(3)
-        GestorLMStudio(p3d.get("memoria", {}).get("lms_exe") or str(Path.home() / ".lmstudio/bin/lms.exe"), log).restaurar(cfg["llm"].get("modelo_residente"))
+        GestorLMStudio(cfg["llm"]["lms_exe"], log).restaurar(cfg["llm"].get("modelo_residente"))
     log("limpieza terminada")
     return 0
 

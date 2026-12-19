@@ -1,12 +1,12 @@
-"""Utilidades compartidas: rutas, configuracion, registro y acceso a los modulos de Pipeline3D."""
+"""Utilidades compartidas: rutas, configuracion, registro, Blender y el turno que impide dos escenas a la vez."""
 from __future__ import annotations
 
 import datetime as dt
 import json
 import os
 import re
+import shutil
 import subprocess
-import sys
 import unicodedata
 from pathlib import Path
 
@@ -17,23 +17,42 @@ D_IN, D_OUT, D_LIB, D_LOG = (ROOT / d for d in ("01_entrada", "salida", "library
 IMG_EXT = {".png", ".jpg", ".jpeg", ".webp"}
 
 
+def fundir(base: dict, encima: dict) -> dict:
+    """Copia de `base` con los valores de `encima`, entrando en los apartados anidados."""
+    r = dict(base)
+    for k, v in (encima or {}).items():
+        r[k] = fundir(r[k], v) if isinstance(v, dict) and isinstance(r.get(k), dict) else v
+    return r
+
+
+def buscar_blender() -> str:
+    """Blender instalado en este equipo: el mas nuevo de las carpetas habituales, o el que haya en el PATH."""
+    def version(p: Path) -> list[int]:
+        return [int(x) for x in re.findall(r"\d+", p.parent.name)]
+    c = [p for b in ("ProgramFiles", "ProgramW6432") if os.environ.get(b)
+         for p in Path(os.environ[b]).glob("Blender Foundation/Blender */blender.exe")]
+    return str(max(c, key=version)) if c else shutil.which("blender") or ""
+
+
+def buscar_lms() -> str:
+    """Programa `lms` de LM Studio; cadena vacia si no esta instalado."""
+    p = Path.home() / ".lmstudio" / "bin" / ("lms.exe" if os.name == "nt" else "lms")
+    return str(p) if p.exists() else shutil.which("lms") or ""
+
+
 def cargar_config(ruta: Path | None = None) -> dict:
-    return yaml.safe_load((ruta or ROOT / "config.yaml").read_text(encoding="utf-8"))
-
-
-def modulos_p3d(cfg: dict) -> Path:
-    """Anade Pipeline3D/scripts al path de importacion (solo lectura)."""
-    p = Path(cfg["pipeline3d"]) / "scripts"
-    if not (p / "comfy_client.py").exists():
-        raise SystemExit(f"No encuentro Pipeline3D en {p.parent}; corrige 'pipeline3d' en config.yaml")
-    sys.dont_write_bytecode = True      # no dejar .pyc en Pipeline3D
-    if str(p) not in sys.path:
-        sys.path.append(str(p))         # al final: los modulos de Escenas3D tienen prioridad
-    return p
-
-
-def config_p3d(cfg: dict) -> dict:
-    return yaml.safe_load((Path(cfg["pipeline3d"]) / "config.yaml").read_text(encoding="utf-8"))
+    """config.yaml + config.local.yaml (los ajustes de este equipo, que no se suben a git). Completa las rutas que esten en 'auto'."""
+    cfg = yaml.safe_load((ruta or ROOT / "config.yaml").read_text(encoding="utf-8"))
+    if ruta is None and (ROOT / "config.local.yaml").exists():
+        try:
+            cfg = fundir(cfg, yaml.safe_load((ROOT / "config.local.yaml").read_text(encoding="utf-8")) or {})
+        except (yaml.YAMLError, AttributeError) as e:
+            raise SystemExit(f"config.local.yaml no es valido: {e}") from e
+    if cfg["blender"].get("exe") in (None, "", "auto"):
+        cfg["blender"]["exe"] = buscar_blender()
+    if cfg["llm"].get("lms_exe") in (None, "", "auto"):
+        cfg["llm"]["lms_exe"] = buscar_lms()
+    return cfg
 
 
 def slug(t: str, n: int = 40) -> str:
@@ -135,6 +154,8 @@ def blender(cfg: dict, script: Path, *args, log_nombre: str = "blender", timeout
 
 def _blender_headless(cfg: dict, script: Path, args, log_nombre: str, timeout: int) -> str:
     b = cfg["blender"]
+    if not b["exe"] or not Path(b["exe"]).exists():
+        raise BlenderError(f"no encuentro Blender ({b['exe'] or 'sin instalar'}); pon blender.exe en config.local.yaml")
     cmd = [b["exe"], "-b", "--factory-startup", "--python-exit-code", "3", "-P", str(script), "--", *map(str, args)]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",

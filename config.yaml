@@ -3,9 +3,16 @@
 #  Foto(s) o texto de un escenario -> escena 3D con objetos separados para Unreal
 # ============================================================
 
-# Proyecto del que se reutilizan modulos (comfy_client, workflows, checks, memoria, blender_cleanup).
-# Solo se LEE: Escenas3D nunca escribe dentro de Pipeline3D.
-pipeline3d: C:/Users/ETE/Desktop/Pipeline3D
+# Lo propio de cada equipo (rutas, modelos de LLM...) no se cambia aqui: copia config.local.ejemplo.yaml como
+# config.local.yaml y pon alli solo lo que sea distinto. Guia de cada ajuste: docs/configuracion.md
+
+# --- ComfyUI -----------------------------------------------------------------
+comfyui:
+  url: http://127.0.0.1:8188
+  comando_arranque: null             # orden que lo abre si no responde; null = abrelo tu antes
+  carpeta_modelos: null              # solo para descargar_modelos.py; null = se lo pregunta a ComfyUI
+  timeout_referencia_s: 600
+  timeout_3d_s: 3600
 
 # --- Cerebro (LLM) -----------------------------------------------------------
 #   lmstudio : modelos locales de LM Studio (gratis)
@@ -17,7 +24,8 @@ pipeline3d: C:/Users/ETE/Desktop/Pipeline3D
 llm:
   proveedor: lmstudio
   timeout_s: 900
-  modelo_residente: qwen/qwen3-coder-next   # se deja cargado en LM Studio al terminar
+  modelo_residente: null             # modelo que se deja cargado en LM Studio al terminar; null = el que hubiera
+  lms_exe: auto                      # programa `lms` de LM Studio; auto = ~/.lmstudio/bin
   proveedores:
     lmstudio:
       tipo: openai
@@ -70,6 +78,17 @@ agente:
   max_reintentos_objeto: 1
   semilla: 42
 
+# Nombres de archivo dentro de la carpeta de modelos de ComfyUI (docs/modelos.md)
+modelos:
+  flux_unet: flux-2-klein-4b-fp8.safetensors
+  flux_text_encoder: qwen_3_4b.safetensors
+  flux_vae: flux2-vae.safetensors
+  birefnet: birefnet.safetensors
+  trellis_unet: trellis_2_int8_convrot.safetensors
+  trellis_clip_vision: dino_v3_L_naf_fp32.safetensors
+  trellis_shape_vae: trellis_2_shape_vae_bf16.safetensors
+  trellis_texture_vae: trellis_2_texture_vae_bf16.safetensors
+
 vision:
   sam3: sam3.1_multiplex_fp16.safetensors
   moge: moge_2_vitl_normal_fp16.safetensors
@@ -81,6 +100,19 @@ objetos:
   triangulos: {pequeno: 8000, mediano: 16000, grande: 25000}
   textura: 2048
   max_objetos: 25
+
+# Ajustes finos de FLUX.2 y TRELLIS.2. Por objeto, `objetos` cambia triangulos, textura y resolucion de forma.
+referencia: {resolucion: 1024, pasos: 4}
+trellis: {resolucion_forma: 1024}
+texturas: {resolucion: 2048}
+mid_poly:
+  triangulos_objetivo: 25000
+  triangulos_min: 15000
+  triangulos_max: 30000
+  remesh_resolucion: 1024            # malla intermedia de la que salen el mid-poly y el normal map
+  suavizado_iter: 2                  # mas de 3 redondea los cantos
+  reproyectar: 0.5                   # 0..1, acerca el remesh a la superficie original
+  angulo_suavizado: 60
 
 materiales:
   polyhaven: true                    # texturas CC0, se cachean en library/materiales
@@ -94,7 +126,7 @@ render:
   muestras_control: 24
 
 blender:
-  exe: C:/Program Files/Blender Foundation/Blender 5.2/blender.exe
+  exe: auto         # auto = el mas nuevo de Archivos de programa, o el del PATH
   modo: auto        # auto: en tu Blender abierto si el addon MCP responde, si no sin interfaz | mcp: igual, pero avisa si no puede | headless
   mcp_host: 127.0.0.1
   mcp_puerto: 9876

@@ -38,8 +38,8 @@ import materiales as mt  # noqa: E402
 import objetos as ob  # noqa: E402
 import vision  # noqa: E402
 from cerebro import Cerebro  # noqa: E402
-from comun import (D_IN, D_LIB, D_OUT, IMG_EXT, ROOT, BlenderError, Registro, Turno, blender, cargar_config, config_p3d,  # noqa: E402
-                   guardar_json, leer_json, modulos_p3d, slug)
+from comun import (D_IN, D_LIB, D_OUT, IMG_EXT, ROOT, BlenderError, Registro, Turno, blender, cargar_config, guardar_json,  # noqa: E402
+                   leer_json, slug)
 
 S_MONTAR = ROOT / "scripts" / "blender" / "montar_escena.py"
 ETAPAS = ["preparar", "analizar", "medir", "maqueta", "objetos", "materiales", "ensamblar", "revisar", "exportar"]
@@ -74,11 +74,9 @@ class Ctx:
         self.entrada, self.salida = D_IN / nombre, D_OUT / nombre
         self.tmp = self.salida / "trabajo"
         self.tmp.mkdir(parents=True, exist_ok=True)
-        modulos_p3d(cfg)
-        self.cfg_p3d = config_p3d(cfg)
         from comfy_client import Comfy
-        self.comfy = Comfy(self.cfg_p3d, self.log)
-        self.cerebro = Cerebro(cfg, self.log, antes_de_usar=self._soltar_comfy, lms_exe=self.cfg_p3d.get("memoria", {}).get("lms_exe"))
+        self.comfy = Comfy(cfg, self.log)
+        self.cerebro = Cerebro(cfg, self.log, antes_de_usar=self._soltar_comfy, lms_exe=cfg["llm"]["lms_exe"])
         self.bib = mt.Biblioteca(cfg, self.log)
         comun.SELECTOR = self.blender = comun.SelectorBlender(cfg, self.log)
         self.informe = leer_json(self.salida / "informe.json", {}) or {}
@@ -132,7 +130,7 @@ def preparar(c: Ctx) -> dict:
                                              if exterior.PALABRAS_EXT.search(desc) else
                                              f"Photorealistic wide interior photo at eye level, floor and two walls visible, objects clearly separated: {desc}")
         c.usar_comfy()
-        out = c.comfy.run(workflows.flux_reference(c.cfg_p3d, prompt, c.cfg["agente"]["semilla"], f"escenas3d/{c.nombre}_esc"), 600)
+        out = c.comfy.run(workflows.flux_reference(c.cfg, prompt, c.cfg["agente"]["semilla"], f"escenas3d/{c.nombre}_esc"), 600)
         g = c.comfy.collect(out, (".png",))
         if not g:
             raise RuntimeError("FLUX no genero la imagen del escenario")
@@ -624,7 +622,7 @@ def _vista_ventana(c: Ctx, img, v, i: int, dst: Path) -> dict:
             crudo = c.tmp / f"vista{i}_parche.png"
             Image.fromarray(img).crop((x0, y0, x1, y1)).resize((768, int(768 * np.clip((y1 - y0) / max(x1 - x0, 1), .5, 2)) // 16 * 16), Image.LANCZOS).save(crudo)
             c.usar_comfy()
-            out = c.comfy.run(workflows.flux_reference(c.cfg_p3d, "Photo of only the outdoor scenery that is visible through this window, same place, same season, same light and "
+            out = c.comfy.run(workflows.flux_reference(c.cfg, "Photo of only the outdoor scenery that is visible through this window, same place, same season, same light and "
                                                        "colors, trees and garden slightly out of focus, natural contrast, correctly exposed, the camera is outside: no window, "
                                                        "no frame, no glass, no curtains, no indoor objects, no people.",
                                                        c.cfg["agente"]["semilla"], f"escenas3d/{c.nombre}_vista{i}", c.comfy.upload_image(crudo)), 600)
@@ -665,7 +663,7 @@ def _textura_flux(c: Ctx, parche: np.ndarray, m: np.ndarray, prompt: str, nombre
     crudo = c.tmp / f"{nombre}_parche.png"
     Image.fromarray(parche).save(crudo)
     c.usar_comfy()
-    out = c.comfy.run(workflows.flux_reference(c.cfg_p3d, prompt, c.cfg["agente"]["semilla"], f"escenas3d/{c.nombre}_{nombre}", c.comfy.upload_image(crudo)), 600)
+    out = c.comfy.run(workflows.flux_reference(c.cfg, prompt, c.cfg["agente"]["semilla"], f"escenas3d/{c.nombre}_{nombre}", c.comfy.upload_image(crudo)), 600)
     g = c.comfy.collect(out, (".png",))
     if not g:
         raise RuntimeError("FLUX no devolvio imagen")
