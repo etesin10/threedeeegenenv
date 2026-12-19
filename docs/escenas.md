@@ -61,7 +61,23 @@ Las claves van solo en variables de entorno (`OPENAI_API_KEY`, `ANTHROPIC_API_KE
 
 Probado de verdad: `lmstudio` y `ninguno`. Los demás están escritos y con tests de cómo se construye la petición, **sin llamarlos**.
 
-<!-- TIEMPOS -->
+## Tiempos medidos (2026-12-18, EVO-X3 Ryzen AI Max+ 395)
+
+Corridas enteras, sin intervención:
+
+| Escena | LLM | Objetos | Total |
+|---|---|---|---|
+| Cocina, de la foto | LM Studio (`qwen3.8-27b`) | 26 | 28,4 min |
+| Cocina, de la foto | ninguno | 27 | 32,5 min |
+| Rincón de lectura, solo texto | ninguno | 6 | 31,7 min |
+| Repetir desde `objetos` con los modelos ya en la biblioteca | ninguno | 27 | 4,3 min |
+
+Por etapa, en la cocina con LM Studio: analizar 73 s, medir 49 s, maqueta 4 s, **objetos 1401 s**, materiales 49 s, ensamblar 80 s,
+revisar 34 s, exportar 16 s.
+
+Casi todo el tiempo es TRELLIS.2: de 3 a 5 min por modelo distinto, 8-14 min un azucarero y 20 min un sillón (los objetos macizos tardan más).
+Las instancias repetidas no cuentan: cuatro sillas cuestan lo mismo que una.
+Aparte, volver a cargar `qwen3-coder-next` en LM Studio al terminar tarda entre 2 y 8 min. La escena ya está lista mientras tanto.
 
 ## Blender abierto (MCP) o sin interfaz
 
@@ -99,6 +115,9 @@ No crea luces: ilumina el nivel a tu gusto.
 - El vidrio de los objetos generados por TRELLIS.2 sale opaco.
 - Las plantillas imitan el tipo de mueble, no cada detalle del original.
 - Varias vistas no se fusionan en 3D.
+- La lista de objetos del LLM cambia un poco de una vez a otra: en la última corrida se dejó el enchufe. Para fijarla, escribe `objetos.json`.
+- Las lámparas no dan luz: la iluminación se ajusta al conjunto de la foto.
+- Por la ventana solo se ve claridad, no el paisaje.
 
 ## Opciones sin hacer
 - **Comfy Tatami** para materiales PBR: no se instaló. Espacio hay de sobra, pero exige una descarga grande que necesita tu permiso, y no se ha comprobado si funciona en ROCm.

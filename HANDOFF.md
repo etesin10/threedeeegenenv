@@ -3,7 +3,25 @@
 Para quien siga con esto: persona, Claude Code, Codex, OpenCode u otro agente. Reglas de trabajo en `AGENTS.md`; uso y arquitectura en `docs/escenas.md`.
 
 ## Estado
-<!-- ESTADO -->
+Al 2026-12-18, el flujo termina solo, con y sin LLM. Commits locales, sin remoto.
+
+| Prueba completa | Resultado |
+|---|---|
+| `cocina_retro`, `--llm lmstudio`, desde cero | 28,4 min, 26 objetos, 9/10 según el revisor LLM |
+| `cocina_sin_llm`, `--llm ninguno`, desde cero | 32,5 min, 27 objetos, 7,5/10 por reglas. Repetida luego desde `objetos` con los últimos arreglos: 4,3 min |
+| `ejemplo_texto`, solo texto y `--llm ninguno` | 31,7 min desde cero. Repetida desde `analizar` con los últimos arreglos: 4,3 min, 5/10 por reglas |
+| Blender por MCP | Las tres últimas corridas, todos los pasos en la ventana abierta. Si Blender se cierra a medias, sigue sin interfaz |
+| Unreal 5.8 sin interfaz | Entran los 26 objetos y la arquitectura, en cm. El editor falla después, ya con todo colocado (ver abajo) |
+| Tests | 83 |
+
+**Sin probar:** los proveedores de pago (solo tests de la petición), las pausas y la ruta `codigo` en una escena real, fotos que no sean
+la cocina y el rincón, y ver la escena en el editor de Unreal con gráficos.
+
+**Defectos conocidos**
+- Sin LLM, el metal de las sillas sale algo cobrizo; con LM Studio sale cromado.
+- La estufa y los armarios son plantillas: se parecen a los de la foto, pero no son idénticos.
+- En el rincón, la mesa auxiliar sale más clara que en la imagen.
+- Unreal sin interfaz (`-nullrhi`) termina con un error fatal después de importar. Falta probar si ocurre en el editor normal.
 
 ## Dónde está cada cosa
 | Archivo | Qué contiene |
