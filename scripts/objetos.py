@@ -355,17 +355,23 @@ def generar_codigo(ctx, t: dict, carpeta: Path, img: np.ndarray) -> dict | None:
 
 
 # ------------------------------------------------------------------ ajuste de pose con la malla real
+def escala_base(insts: list[dict], pts: np.ndarray) -> float:
+    """Un modelo de la biblioteca conserva la altura con la que se creo: aqui se lleva a la que toca en esta escena."""
+    k = float(np.median([o["medidas"][2] for o in insts]) / max(np.ptp(pts[:, 2]), 1e-3))
+    return k if abs(k - 1) > .1 else 1.0
+
+
 def ajustar_instancias(insts: list[dict], glb: str, escena: dict, prof: np.ndarray, log=print) -> None:
     """Coloca cada instancia: giro, posicion y (si va al suelo) escala comun, por silueta y profundidad."""
     pts = geo.puntos_malla(glb)
     mesas = [o for o in escena["objetos"] if o["plantilla"] == "mesa"]
-    esc = []
+    esc, k = [], escala_base(insts, pts)
     for o in insts:
         m = geo.cargar_mascara(o["mascara"])
         chico = o["apoyo"] == "sobre"
         radio = max(.03, min(.22, .45 * max(o["medidas"][:2])))
         giros = np.radians(np.arange(0, 360, 30))
-        r = geo.ajustar_pose(pts, m, prof, escena["marco"], escena["f"], o["pos"], 1.0, giros, radio=radio,
+        r = geo.ajustar_pose(pts, m, prof, escena["marco"], escena["f"], o["pos"], k, giros, radio=radio,
                              escalas=(.95, 1.0, 1.05) if not chico else (.92, 1.0, 1.08))
         g = r["giro"]
         cam = escena["marco"]["t"]
@@ -380,4 +386,4 @@ def ajustar_instancias(insts: list[dict], glb: str, escena: dict, prof: np.ndarr
         log(f"    {o['instancia']}: encaje {r['puntuacion']:.2f}, giro {np.degrees(g):.0f}, escala {r['escala']:.2f}")
     e = float(np.average([a for a, _ in esc], weights=[max(b, .05) ** 2 for _, b in esc]))
     for o in insts:                                    # objetos iguales, mismo tamano
-        o["escala"] = float(np.clip(e, .75, 1.3))
+        o["escala"] = float(np.clip(e, .75 * k, 1.3 * k))

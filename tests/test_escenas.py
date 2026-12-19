@@ -630,3 +630,11 @@ def test_aplanar_quita_manchas_y_deja_el_dibujo():
     r = np.asarray(mt.aplanar(Image.fromarray(a))).astype(float)
     columnas = r[:, :, 0].reshape(256, 16, 16).mean((0, 2))
     assert np.ptp(columnas) < 40 and r[..., 1].std() > 12
+
+
+def test_modelo_de_biblioteca_toma_la_altura_de_la_escena():
+    import objetos
+    import numpy as np
+    pts = np.random.default_rng(0).uniform([0, 0, 0], [.3, .3, .8], (5000, 3))
+    assert abs(objetos.escala_base([{"medidas": [.6, .6, 1.44]}], pts) - 1.8) < .02
+    assert objetos.escala_base([{"medidas": [.6, .6, .82]}], pts) == 1.0
