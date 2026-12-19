@@ -94,4 +94,7 @@ render:
 
 blender:
   exe: C:/Program Files/Blender Foundation/Blender 5.2/blender.exe
+  modo: auto        # auto: en tu Blender abierto si el addon MCP responde, si no sin interfaz | mcp: igual, pero avisa si no puede | headless
+  mcp_host: 127.0.0.1
+  mcp_puerto: 9876
   timeout_s: 1800

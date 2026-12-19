@@ -84,13 +84,61 @@ class BlenderError(RuntimeError):
     pass
 
 
-def blender(cfg: dict, script: Path, *args, log_nombre: str = "blender", timeout: int | None = None) -> str:
-    """Ejecuta un script en Blender sin interfaz. Lanza BlenderError si falla."""
+class SelectorBlender:
+    """Decide en cada paso si Blender corre en la ventana abierta (addon MCP) o sin interfaz, y lo apunta para el informe."""
+
+    def __init__(self, cfg: dict, log=print):
+        b = cfg["blender"]
+        self.modo = b.get("modo", "auto")
+        if self.modo not in ("auto", "mcp", "headless"):
+            raise SystemExit(f"blender.modo '{self.modo}' no existe: usa auto, mcp o headless")
+        from puente_mcp import PuenteMCP
+        self.puente = PuenteMCP(D_OUT, b.get("mcp_host", "127.0.0.1"), b.get("mcp_puerto", 9876))
+        self.log, self.roto = log, False
+        self.resumen = {"modo": self.modo, "pasos_mcp": 0, "pasos_headless": 0, "avisos": []}
+
+    def _aviso(self, t: str):
+        if t not in self.resumen["avisos"]:
+            self.resumen["avisos"].append(t)
+            self.log(f"  Blender: {t}; sigo sin interfaz")
+
+    def ejecutar(self, cfg: dict, script: Path, args, log_nombre: str, timeout: int) -> str:
+        from puente_mcp import NoDisponible
+        if self.modo != "headless" and not self.roto:
+            try:
+                v = self.puente.comprobar()
+                if not self.resumen["pasos_mcp"]:
+                    self.log(f"  Blender: uso la ventana abierta (Blender {v}, addon MCP)")
+                r = self.puente.ejecutar(script, args, timeout)
+                (D_LOG / f"{log_nombre}.log").write_text(r, encoding="utf-8")
+                self.resumen["pasos_mcp"] += 1
+                return r
+            except NoDisponible as e:
+                self._aviso(str(e))
+            except (OSError, RuntimeError, ValueError) as e:
+                self.roto = True                       # fallo a medias: no se insiste en esta corrida
+                self._aviso(f"fallo por MCP en {Path(script).name}: {str(e).strip()[-200:]}")
+        self.resumen["pasos_headless"] += 1
+        return _blender_headless(cfg, script, args, log_nombre, timeout)
+
+
+SELECTOR: SelectorBlender | None = None                # lo pone cada corrida; sin el, siempre sin interfaz
+
+
+def blender(cfg: dict, script: Path, *args, log_nombre: str = "blender", timeout: int | None = None, aislado: bool = False) -> str:
+    """Ejecuta un script en Blender, en la ventana abierta o sin interfaz (siempre si aislado). Lanza BlenderError si falla."""
+    t = timeout or cfg["blender"]["timeout_s"]
+    if SELECTOR and not aislado:
+        return SELECTOR.ejecutar(cfg, script, args, log_nombre, t)
+    return _blender_headless(cfg, script, args, log_nombre, t)
+
+
+def _blender_headless(cfg: dict, script: Path, args, log_nombre: str, timeout: int) -> str:
     b = cfg["blender"]
     cmd = [b["exe"], "-b", "--factory-startup", "--python-exit-code", "3", "-P", str(script), "--", *map(str, args)]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                           timeout=timeout or b["timeout_s"])
+                           timeout=timeout)
     except subprocess.TimeoutExpired as e:
         raise BlenderError(f"Blender tardo mas de {e.timeout}s en {Path(script).name}") from e
     salida = (r.stdout or "") + "\n" + (r.stderr or "")

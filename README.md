@@ -1,7 +1,7 @@
 # Escenas3D
 
 De **una foto (o una descripción)** de un escenario a una **escena 3D con objetos separados**, a escala real y lista para Unreal.
-Todo en local y gratis: ComfyUI (SAM 3, MoGe-2, FLUX.2 Klein, TRELLIS.2), Blender 5.2 y, si quieres, un LLM de LM Studio.
+Todo en local y gratis: ComfyUI (SAM 3, MoGe-2, FLUX.2 Klein, TRELLIS.2), Blender 5.2 (sin interfaz, o en tu ventana abierta si tienes el addon MCP) y, si quieres, un LLM de LM Studio.
 
 ## Uso rápido
 1. Crea `01_entrada\mi_escena\` y deja dentro `referencia.png` (o un `descripcion.txt`).

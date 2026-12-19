@@ -272,6 +272,7 @@ if CAJAS:
     util.motor(S, "CYCLES", R["muestras_control"], res)
     S.render.filepath = str(DST / "maqueta.png")
     bpy.ops.render.render(write_still=True)
+    util.ver_por_camara()
 elif MODO == "luces":
     # una imagen lineal por grupo de luz, para resolver cuanto aporta cada uno
     import numpy as np
@@ -349,11 +350,20 @@ else:
     S.render.filepath = str(DST / "render_vista2.png")
     bpy.ops.render.render(write_still=True)
     S.camera = cam
-    bpy.ops.file.pack_all()
-    bpy.ops.wm.save_as_mainfile(filepath=str(DST / "escena.blend"), compress=True)
     util.exportar([o for o in S.objects if o.type == "MESH"], DST / "escena.glb", DST / "escena.fbx")
     # la habitacion como un solo asset con origen en (0,0,0), para colocarla en Unreal junto a los objetos
-    hab = util.unir(list(C_ARQ.objects), "SM_arquitectura")
+    copias = []
+    for o in list(C_ARQ.objects):
+        k = o.copy()
+        k.data = o.data.copy()
+        S.collection.objects.link(k)
+        copias.append(k)
+    hab = util.unir(copias, "SM_arquitectura")
     (DST / "objetos" / "arquitectura").mkdir(parents=True, exist_ok=True)
     util.exportar([hab], DST / "objetos/arquitectura/SM_arquitectura.glb", DST / "objetos/arquitectura/SM_arquitectura.fbx")
+    bpy.data.meshes.remove(hab.data)                    # la escena guardada conserva las piezas sueltas
+    bpy.ops.object.select_all(action="DESELECT")
+    bpy.ops.file.pack_all()
+    bpy.ops.wm.save_as_mainfile(filepath=str(DST / "escena.blend"), compress=True)
+    util.ver_por_camara()
 print("MONTADO", MODO)

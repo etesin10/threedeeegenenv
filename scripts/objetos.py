@@ -341,7 +341,7 @@ def generar_codigo(ctx, t: dict, carpeta: Path, img: np.ndarray) -> dict | None:
             mats = {"cuerpo": {"color": col, "rug": .5}, "metal": mt.CROMO, "negro": mt.NEGRO}
             esp = {"nombre": t["asset"], "salida": str(carpeta), "codigo": str(f), "medidas": t["medidas"], "materiales": mats}
             try:
-                blender(ctx.cfg, S_CONSTRUIR, guardar_json(carpeta / "espec.json", esp), log_nombre=f"codigo_{t['asset']}", timeout=180)
+                blender(ctx.cfg, S_CONSTRUIR, guardar_json(carpeta / "espec.json", esp), log_nombre=f"codigo_{t['asset']}", timeout=180, aislado=True)
                 st = leer_json(carpeta / "stats.json", {})
                 if 12 <= st.get("triangulos", 0) <= 200000:
                     ctx.log(f"    {t['asset']}: modelo escrito por el LLM ({st['triangulos']} triangulos)")

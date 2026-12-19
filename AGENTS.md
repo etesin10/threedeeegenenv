@@ -16,6 +16,10 @@ Responde al usuario en español.
 Tarda decenas de minutos: ejecútalo en segundo plano y mira `logs/escena_<nombre>_<fecha>.log`.
 Códigos de salida: 0 bien, 1 alguna escena falló, 2 no existe la escena.
 
+`--blender auto|mcp|headless`: con `auto` (por defecto) la escena se arma en el Blender abierto del usuario si el addon MCP responde en
+127.0.0.1:9876 y no hay trabajo suyo; si no, sin interfaz. No lo hagas tú con herramientas MCP: lo hace el script. El MCP queda para
+retoques al terminar ("mueve la nevera"). Mira `blender` en `informe.json` para saber qué camino se usó.
+
 ## Carpetas
 - `01_entrada/<nombre>/`: `referencia.png` (manda) y más vistas opcionales, **o** solo un `.txt`. Opcional: `notas.txt` (estilo, escala),
   `objetos.json` (lista a mano, sustituye al LLM), `objetos/<objeto>.png` (foto propia de un objeto).

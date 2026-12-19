@@ -61,6 +61,28 @@ Probado de verdad: `lmstudio` y `ninguno`. Los demás están escritos y con test
 
 <!-- TIEMPOS -->
 
+## Blender abierto (MCP) o sin interfaz
+
+`blender.modo` en `config.yaml`, o `--blender` en la línea de comandos:
+
+| Modo | Qué hace |
+|---|---|
+| `auto` (por defecto) | Si el addon MCP de Blender responde en 127.0.0.1:9876, la escena se arma en esa ventana. Si no, sin interfaz |
+| `mcp` | Hoy se comporta igual que `auto`: si no puede usar la ventana, avisa y sigue sin interfaz |
+| `headless` | Siempre sin interfaz; no mira el puerto |
+
+Para verlo en directo: abre Blender, deja la escena de arranque y pulsa Connect en el panel del addon MCP. No hace falta ningún LLM:
+`scripts/puente_mcp.py` habla directamente con el addon y le hace ejecutar los mismos scripts de `scripts/blender/`.
+
+- **Tu trabajo no se toca.** Solo se usa la ventana si tiene la escena de arranque, está vacía o contiene una escena de Escenas3D sin
+  cambios. Con un archivo tuyo, trabajo sin guardar o un render en marcha, la corrida sigue sin interfaz.
+- Durante la corrida no edites esa escena: cada paso la vuelve a construir. Blender no responde mientras ejecuta un paso.
+- Si la conexión falla a mitad de un paso, ese paso se repite sin interfaz y no se vuelve a intentar por MCP en esa corrida.
+- El código que escribe un LLM (ruta `codigo`) se ejecuta siempre sin interfaz, para que no pueda colgar tu ventana.
+- `informe.json` guarda en `blender` el modo, cuántos pasos fueron por cada camino y los avisos.
+- Probado el 2026-12-18 con Blender 5.2.2: misma imagen por los dos caminos. Con la ventana es más lento: el paso final tardó 80 y 176 s,
+  frente a 27 s sin interfaz (medidas sueltas, con TRELLIS ocupando la GPU).
+
 ## Unreal
 1. Activa el plugin *Python Editor Script Plugin* y abre un nivel.
 2. *Tools > Execute Python Script* y elige `salida\<nombre>\importar_en_unreal.py`.

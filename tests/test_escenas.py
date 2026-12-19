@@ -449,3 +449,80 @@ def test_recorte_con_contexto_borra_a_los_vecinos(tmp_path):
     f = objetos.recorte(img, o, tmp_path / "r.png", margen=0, vecinos=[str(tmp_path / "vecino.png")])
     r = np.asarray(Image.open(f))
     assert r[512, 200, 1] < 130 and np.allclose(r[512, 900], (10, 120, 10), atol=3)
+
+
+def _addon_falso(respuestas):
+    """Servidor con el protocolo del addon MCP; cada conexion consume una respuesta (None = cuelga la conexion)."""
+    import json
+    import socket
+    import threading
+    srv = socket.create_server(("127.0.0.1", 0))
+    codigos = []
+
+    def bucle():
+        for r in respuestas:
+            c, _ = srv.accept()
+            with c:
+                b = b""
+                while True:
+                    b += c.recv(65536)
+                    try:
+                        codigos.append(json.loads(b)["params"]["code"])
+                        break
+                    except ValueError:
+                        continue
+                if r is not None:
+                    t = json.dumps({"status": "success", "result": {"executed": True, "result": "hola\n##ESCENAS3D##" + json.dumps(r)}}).encode()
+                    c.sendall(t[:9])
+                    c.sendall(t[9:])
+        srv.close()
+    threading.Thread(target=bucle, daemon=True).start()
+    return srv.getsockname()[1], codigos
+
+
+def _selector(monkeypatch, puerto, modo="auto"):
+    import comun
+    monkeypatch.setattr(comun, "_blender_headless", lambda *a: "headless")
+    return comun.SelectorBlender({"blender": {"modo": modo, "mcp_puerto": puerto}}, lambda m: None)
+
+
+LIBRE = {"motivo": "", "version": "5.2", "soltar": False}
+
+
+def test_blender_auto_usa_mcp_si_responde(monkeypatch):
+    from pathlib import Path
+    p, cod = _addon_falso([LIBRE, {"error": ""}])
+    s = _selector(monkeypatch, p)
+    assert s.ejecutar({}, Path("x.py"), ["a b"], "prueba_mcp", 5).startswith("hola")
+    assert s.resumen["pasos_mcp"] == 1 and s.resumen["pasos_headless"] == 0 and "a b" in cod[1]
+
+
+def test_blender_auto_sin_addon_va_sin_interfaz(monkeypatch):
+    import socket
+    from pathlib import Path
+    with socket.create_server(("127.0.0.1", 0)) as x:
+        p = x.getsockname()[1]
+    s = _selector(monkeypatch, p)
+    assert s.ejecutar({}, Path("x.py"), [], "prueba_mcp", 5) == "headless" and s.resumen["avisos"]
+
+
+def test_blender_no_toca_trabajo_del_usuario(monkeypatch):
+    from pathlib import Path
+    p, cod = _addon_falso([{**LIBRE, "motivo": "hay un archivo del usuario abierto", "soltar": True}])
+    s = _selector(monkeypatch, p)
+    assert s.ejecutar({}, Path("x.py"), [], "prueba_mcp", 5) == "headless" and len(cod) == 1
+
+
+def test_blender_fallo_a_medias_no_rompe_ni_insiste(monkeypatch):
+    from pathlib import Path
+    for r in (None, {"error": "Traceback..."}):
+        p, cod = _addon_falso([LIBRE, r])
+        s = _selector(monkeypatch, p)
+        assert [s.ejecutar({}, Path("x.py"), [], "prueba_mcp", 5) for _ in range(2)] == ["headless"] * 2
+        assert s.resumen["pasos_headless"] == 2 and len(cod) == 2
+
+
+def test_blender_headless_ni_pregunta(monkeypatch):
+    from pathlib import Path
+    s = _selector(monkeypatch, 1, "headless")
+    assert s.ejecutar({}, Path("x.py"), [], "prueba_mcp", 5) == "headless" and not s.resumen["avisos"]

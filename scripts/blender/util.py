@@ -1,13 +1,27 @@
 """Utilidades comunes de los scripts que corren dentro de Blender."""
 import math
+import os
 
 import bpy
 from mathutils import Vector
 
 
 def vaciar():
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-    s = bpy.context.scene
+    """Escena nueva y vacia. En el Blender abierto del usuario no se reinicia nada: se estrena escena y se borra la anterior."""
+    token = os.environ.get("ESCENAS3D_MCP")
+    if token:
+        s = bpy.data.scenes.new("Escena3D")
+        s["escenas3d"] = token
+        for w in bpy.context.window_manager.windows:
+            w.scene = s
+        for otra in [x for x in bpy.data.scenes if x != s]:
+            bpy.data.scenes.remove(otra)
+        for grupo in ("objects", "collections", "meshes", "curves", "materials", "images", "lights", "cameras", "worlds", "node_groups"):
+            bpy.data.batch_remove([x for x in getattr(bpy.data, grupo) if not x.library and x.name != "Render Result"])
+        s.name = "Escena"
+    else:
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        s = bpy.context.scene
     s.unit_settings.system = "METRIC"
     s.unit_settings.scale_length = 1.0
     return s
@@ -165,3 +179,14 @@ def camara_estudio(s, o):
     s.world = w
     s.view_settings.view_transform = "Standard"
     return [cam, sol]
+
+
+def ver_por_camara():
+    """En el Blender abierto: vista desde la camara y con materiales, para ver como avanza la escena."""
+    if bpy.app.background:
+        return
+    for w in bpy.context.window_manager.windows:
+        for a in w.screen.areas:
+            if a.type == "VIEW_3D":
+                a.spaces.active.region_3d.view_perspective = "CAMERA"
+                a.spaces.active.shading.type = "MATERIAL"

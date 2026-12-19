@@ -15,6 +15,7 @@ Para quien siga con esto: persona, Claude Code, Codex, OpenCode u otro agente. R
 | `scripts/objetos.py` | Referencias, TRELLIS.2, texturas de la foto, modelos escritos por el LLM |
 | `scripts/materiales.py`, `comparar.py` | Poly Haven, color, contraste, reparto de luz y corrección |
 | `scripts/cerebro.py` | Proveedores de LLM y memoria de LM Studio |
+| `scripts/puente_mcp.py` | Ejecuta esos mismos scripts en el Blender abierto, por el addon MCP |
 | `scripts/blender/` | Plantillas, montaje, tinte y exportación |
 | `tests/` | `.venv\Scripts\python -m pytest -q tests` (segundos, sin GPU ni red) |
 

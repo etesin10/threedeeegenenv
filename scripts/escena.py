@@ -29,6 +29,7 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import analisis  # noqa: E402
 import comparar  # noqa: E402
+import comun  # noqa: E402
 import disposicion  # noqa: E402
 import geometria as geo  # noqa: E402
 import materiales as mt  # noqa: E402
@@ -77,6 +78,7 @@ class Ctx:
         self.comfy = Comfy(self.cfg_p3d, self.log)
         self.cerebro = Cerebro(cfg, self.log, antes_de_usar=self._soltar_comfy, lms_exe=self.cfg_p3d.get("memoria", {}).get("lms_exe"))
         self.bib = mt.Biblioteca(cfg, self.log)
+        comun.SELECTOR = self.blender = comun.SelectorBlender(cfg, self.log)
         self.informe = leer_json(self.salida / "informe.json", {}) or {}
         self.informe.setdefault("historial", [])
         self.informe.setdefault("tiempos_s", {})
@@ -654,6 +656,7 @@ def procesar(cfg: dict, nombre: str, revision: str, desde: str | None = None, co
         c.informe["estado"], c.informe["error"] = "error", f"{type(ex).__name__}: {ex}"
         c.log(f"ERROR en {nombre}: {ex}\n{traceback.format_exc()}")
     c.informe["total_s"] = round(time.time() - t0, 1)
+    c.informe["blender"] = c.blender.resumen
     c.informe["llamadas_llm"] = c.cerebro.llamadas
     guardar_json(c.salida / "informe.json", c.informe)
     c.cerebro.lm.restaurar(cfg["llm"].get("modelo_residente"))
@@ -674,6 +677,7 @@ def main() -> int:
     ap.add_argument("--escena", help="carpeta dentro de 01_entrada")
     ap.add_argument("--llm", help="proveedor de config.yaml (lmstudio, openai, claude...) o 'ninguno'")
     ap.add_argument("--revision", choices=["nunca", "pausas"])
+    ap.add_argument("--blender", choices=["auto", "mcp", "headless"], help="ventana abierta con el addon MCP, o sin interfaz")
     ap.add_argument("--desde", choices=ETAPAS)
     ap.add_argument("--continuar", action="store_true")
     ap.add_argument("--grafo", action="store_true")
@@ -681,6 +685,8 @@ def main() -> int:
     cfg = cargar_config()
     if a.llm:
         cfg["llm"]["proveedor"] = a.llm
+    if a.blender:
+        cfg["blender"]["modo"] = a.blender
     rev = a.revision or cfg.get("revision", "nunca")
     if a.grafo:
         class _C:                                      # el dibujo no necesita servicios
