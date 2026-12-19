@@ -45,6 +45,19 @@ def sin_colores(desc: str) -> str:
     return " ".join(COLORES.sub(" ", desc).split()) or desc
 
 
+MATERIALES = ("chrome", "steel", "brass", "copper", "iron", "metal", "glass", "ceramic", "porcelain", "clay", "terracotta", "marble", "stone", "leather",
+              "vinyl", "velvet", "fabric", "linen", "wicker", "rattan", "wooden", "wood", "oak", "walnut", "pine", "plastic", "paper")
+FORMAS = ("lidded", "round", "square", "oval", "folding", "tubular")
+
+
+def breve(consulta: str, desc: str) -> str:
+    """Que es y de que esta hecho, nada mas: el dibujo, los adornos y el color se copian de la foto, y ahi el LLM se equivoca."""
+    ps = re.findall(r"[a-z]+", re.sub(r"\blid\b", "lidded", desc.lower()))
+    mats = [m for m in MATERIALES if m in ps and m not in consulta and not (m == "wood" and "wooden" in ps)]
+    forma = [f for f in FORMAS if f in ps and f not in consulta]
+    return " ".join(forma + [consulta]) + (f" made of {' and '.join(mats[:3])}" if mats else "")
+
+
 PROMPT_HOJA = """La imagen es una hoja con {n} casillas numeradas. En cada casilla, a la IZQUIERDA el recorte de la foto original (puede estar tapado o borroso)
 y a la DERECHA la referencia limpia. La referencia debe mostrar UN solo objeto completo, aislado sobre fondo blanco, listo para generar un modelo 3D. Lo que se espera en cada numero:
 {lista}

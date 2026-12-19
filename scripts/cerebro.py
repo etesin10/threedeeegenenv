@@ -83,6 +83,7 @@ def peticion_openai(prov: dict, modelo: str, sistema: str, prompt: str, imagenes
         cuerpo["max_completion_tokens"] = max_tokens      # los modelos nuevos de OpenAI no aceptan max_tokens
     else:
         cuerpo.update(max_tokens=max_tokens, temperature=0.2)
+    cuerpo.update(prov.get("extra") or {})
     return {"url": prov["base_url"].rstrip("/") + "/chat/completions", "headers": cab, "json": cuerpo}
 
 

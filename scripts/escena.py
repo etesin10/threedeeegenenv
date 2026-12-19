@@ -263,12 +263,15 @@ def objetos(c: Ctx, solo: set[str] | None = None) -> dict:
                 c.log(f"    {a}: la plantilla fallo; plan B TRELLIS")
                 pend.append((a, grupos[a], ob.mejor_instancia(grupos[a], W, H)))
         c.log(f"  {len(res)} modelos por plantilla")
+    fuente = (leer_json(c.tmp / "analisis.json", {}) or {}).get("fuente")
     # 2) codigo del LLM (antes de ceder la memoria a ComfyUI)
     tareas = []
     for a, insts, o in pend:
         med = [float(np.median([i["medidas"][k] for i in insts])) for k in range(3)]
         t = {"asset": a, "inst": o, "desc": o.get("descripcion_corregida") or o["descripcion"], "tipo": o["tipo"], "medidas": med,
              "vecinos": [x["mascara"] for x in e["objetos"] if x is not o and x["apoyo"] == "sobre"]}
+        if fuente == "llm" and o["tipo"] and o.get("consulta") and o["ruta"] == "trellis" and not o.get("descripcion_corregida"):
+            t["desc"] = ob.breve(o["consulta"], o["descripcion"])
         usr = next((p for p in (c.entrada / "objetos").glob("*") if p.suffix.lower() in IMG_EXT and slug(p.stem) in (a, slug(o["tipo"]))), None)
         if usr:
             t["ref_usuario"] = str(usr)

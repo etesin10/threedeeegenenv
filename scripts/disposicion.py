@@ -316,7 +316,8 @@ def _meta(inst: dict, d: dict) -> dict:
     o = d["obj"]
     return {"tipo": o["tipo"] or o["id"], "objeto": o["id"], "ruta": o["ruta"], "plantilla": o["plantilla"],
             "apoyo": o["apoyo"], "mascara": d["mascara"], "bbox": d["bbox"], "puntuacion": d["puntuacion"],
-            "area": d.get("area", 0), "unico": o["unico"], "mira_a": o["mira_a"], "descripcion": o["descripcion"], **inst}
+            "area": d.get("area", 0), "unico": o["unico"], "mira_a": o["mira_a"], "descripcion": o["descripcion"],
+            "consulta": o.get("consulta"), **inst}
 
 
 def _armarios(dets, c) -> list[dict]:

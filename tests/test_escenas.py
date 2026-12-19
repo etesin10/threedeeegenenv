@@ -651,3 +651,16 @@ def test_el_llm_llama_a_los_armarios_como_quiera(tmp_path):
     assert r["armario_alto"]["max"] == 24 and "armario_bajo" in r
     assert analisis.tipo_de("kitchen base cabinet") == "armario_bajo" and analisis.tipo_de("gabinete inferior") == "armario_bajo"
     assert analisis.tipo_de("wooden wall cabinet") == "armario_alto"
+
+
+def test_breve_no_repite_adornos_del_llm():
+    import objetos
+    assert objetos.breve("jar", "cream ceramic lidded jar with painted orange butterfly motif") == "lidded jar made of ceramic"
+    assert objetos.breve("chair", "olive green vinyl dining chair with chrome tubular frame") == "tubular chair made of chrome and vinyl"
+    assert objetos.breve("rooster", "small ceramic rooster figurine with red comb and multicolor body") == "rooster made of ceramic"
+
+
+def test_peticion_con_campos_extra():
+    import cerebro
+    p = cerebro.peticion_openai({"base_url": "http://x/v1", "extra": {"reasoning_effort": "none"}}, "m", "s", "p", [], 10)
+    assert p["json"]["reasoning_effort"] == "none"

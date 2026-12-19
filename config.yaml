@@ -25,6 +25,7 @@ llm:
       clave_env: null
       gestionar_memoria: true        # cargar/descargar con `lms` (no cabe a la vez que ComfyUI)
       contexto: 16384
+      extra: {reasoning_effort: none}   # campos de mas en la peticion. Sin "pensar", el revisor tarda 7 s en vez de minutos y acierta igual
       modelos:
         analista_vision: qwen/qwen3.8-27b
         modelador_codigo: qwen/qwen3-coder-next
