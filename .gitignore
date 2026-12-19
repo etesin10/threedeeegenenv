@@ -16,3 +16,4 @@ logs/*
 config.local.yaml
 *.log
 *.db
+.ruff_cache/

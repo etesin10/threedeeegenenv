@@ -3,7 +3,8 @@
 Para quien siga con esto: persona, Claude Code, Codex, OpenCode u otro agente. Reglas de trabajo en `AGENTS.md`; uso y arquitectura en `docs/escenas.md`.
 
 ## Estado
-Al 2026-12-18, el flujo termina solo en interiores y exteriores, con y sin LLM. Commits locales, sin remoto.
+Al 2026-12-19, el flujo termina solo en interiores y exteriores, con y sin LLM. Repositorio: https://github.com/etesin10/threedeeegenenv (rama `main`).
+Ya no depende de Pipeline3D: lo que se usaba de allí está copiado y adaptado aquí.
 
 | Prueba | Resultado |
 |---|---|
@@ -13,9 +14,11 @@ Al 2026-12-18, el flujo termina solo en interiores y exteriores, con y sin LLM. 
 | `cocina_sin_llm`, `--llm ninguno` | 7,6/10 por reglas. Desde cero, 32,5 min; repetida desde `medir`, 11,2 min |
 | `ejemplo_texto`, solo texto y `--llm ninguno` | 31,7 min desde cero. Repetida desde `objetos`: 3,7 min, 5/10 por reglas |
 | Unreal 5.8 sin interfaz | Entran los 144 objetos del exterior y la arquitectura, en cm, con sol y cielo. El editor falla después, ya con todo colocado (ver abajo) |
-| Tests | 126 |
+| `cocina_por_api`, enviada por la API con LM Studio | 31,2 min, 9/10 |
+@@RINCON@@
+| Tests | 146 |
 
-**Sin probar:** los proveedores de pago (solo tests de la petición), las pausas y la ruta `codigo` en una escena real, más exteriores que
+**Sin probar:** otro equipo (NVIDIA, menos memoria, Linux), Ollama, los proveedores de pago (solo tests de la petición), las pausas en una escena real, más exteriores que
 el del edificio de madera, un exterior a partir de texto, y ver las escenas en el editor de Unreal con gráficos.
 
 **Defectos conocidos**
@@ -42,10 +45,12 @@ el del edificio de madera, un exterior a partir de texto, y ver las escenas en e
 | `scripts/cerebro.py` | Proveedores de LLM y memoria de LM Studio |
 | `scripts/puente_mcp.py` | Ejecuta esos mismos scripts en el Blender abierto, por el addon MCP |
 | `scripts/blender/` | Plantillas (`naturaleza.py`: plantas y rocas), montaje (`exterior_bl.py`), tinte, retoques (`pulir.py`, `pintar.py`) y exportación |
+| `scripts/comfy_client.py`, `workflows.py`, `checks.py` | Cliente de ComfyUI, sus grafos y controles de calidad |
+| `scripts/descargar_modelos.py`, `comprobar_equipo.py` | Instalación en otro equipo |
 | `tests/` | `.venv\Scripts\python -m pytest -q tests` (segundos, sin GPU ni red) |
 
 ## Lo que conviene saber
-- **Pipeline3D es de solo lectura.** Se importan sus módulos; no lo modifiques desde aquí.
+- **Nada de rutas fijas.** Lo propio de cada equipo va en `config.local.yaml`, que git ignora.
 - **Una corrida a la vez.** Hay un cerrojo. Recargar el modelo residente de LM Studio tarda cerca de 2 min y cuenta como parte de la corrida.
 - **El color lo manda la foto.** El LLM llegó a describir un gallo marrón como verde, y FLUX le hizo caso. Por eso se quitan los colores del texto.
 - **El brillo de la foto no es el color del mueble.** Los armarios comparten color y la luz se resuelve aparte (`comparar.resolver_luces`).

@@ -14,7 +14,11 @@ Responde al usuario en español.
 .venv\Scripts\python.exe -m pytest -q                                                # tests (segundos, sin GPU)
 ```
 Tarda decenas de minutos: ejecútalo en segundo plano y mira `logs/escena_<nombre>_<fecha>.log`.
-Códigos de salida: 0 bien, 1 alguna escena falló, 2 no existe la escena.
+Códigos de salida: 0 bien, 1 alguna escena falló, 2 no existe la escena, 3 ya hay otra en marcha.
+Si falla por el entorno: `.venv\Scripts\python.exe scripts\comprobar_equipo.py` dice qué falta. Guías en `docs/` (índice en `README.md`).
+
+**Si tu modelo corre en LM Studio** (OpenCode con modelo local): el flujo lo descarga mientras trabaja. Lanza la escena en otra ventana
+(`Start-Process -FilePath .\Escena.cmd -ArgumentList '--escena X'`), termina tu turno y no consultes el avance hasta que el usuario lo pida.
 
 `--blender auto|mcp|headless`: con `auto` (por defecto) la escena se arma en el Blender abierto del usuario si el addon MCP responde en
 127.0.0.1:9876 y no hay trabajo suyo; si no, sin interfaz. No lo hagas tú con herramientas MCP: lo hace el script. El MCP queda para
@@ -47,7 +51,8 @@ Roles: `analista_vision`, `modelador_codigo`, `revisor`. Un fallo del LLM nunca 
 ## Reglas
 - Nunca escribas claves en archivos: solo variables de entorno (`clave_env`).
 - **No uses proveedores de pago** (openai, claude, openrouter, gemini) salvo que el usuario lo pida.
-- `C:\Users\ETE\Desktop\Pipeline3D` es una dependencia de **solo lectura**.
+- No pongas rutas de un equipo concreto en el código ni en `config.yaml`: van en `config.local.yaml`, que git ignora.
+- Todo módulo, clase y función lleva su docstring en español (lo vigila una prueba).
 - No borres nada de `salida/` ni de `library/` sin preguntar.
 - ComfyUI y LM Studio no caben a la vez en memoria: el flujo los alterna. No cargues modelos mientras corre.
 - Para añadir un tipo de objeto: una entrada en `scripts/catalogo.yaml` y, si es de superficie dura, una función en `scripts/blender/plantillas.py`.

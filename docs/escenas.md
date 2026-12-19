@@ -129,7 +129,7 @@ Para verlo en directo: abre Blender, deja la escena de arranque y pulsa Connect 
 2. *Tools > Execute Python Script* y elige `salida\<nombre>\importar_en_unreal.py`.
 
 Importa cada malla una vez en `/Game/Escenas/<nombre>`, coloca las instancias y crea la cámara. Repetirlo sustituye los actores anteriores.
-No crea luces: ilumina el nivel a tu gusto.
+En los exteriores añade sol y cielo, y en los interiores las lámparas encendidas; el resto de la luz la pones tú.
 
 ## Limitaciones
 - Una sola foto: lo que no se ve se inventa o queda vacío (detrás de la cámara, el otro lado de los muebles).
@@ -146,4 +146,4 @@ No crea luces: ilumina el nivel a tu gusto.
 
 ## Opciones sin hacer
 - **Comfy Tatami** para materiales PBR: no se instaló. Espacio hay de sobra, pero exige una descarga grande que necesita tu permiso, y no se ha comprobado si funciona en ROCm.
-- Fusionar varias vistas y exteriores.
+- Fusionar varias vistas.

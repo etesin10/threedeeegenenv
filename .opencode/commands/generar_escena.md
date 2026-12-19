@@ -1,13 +1,14 @@
 ---
 description: Reconstruye un escenario 3D completo (objetos separados, listo para Unreal) desde una foto o un texto
 ---
-Genera un escenario con el flujo de este proyecto (lee AGENTS.md).
+Genera un escenario con el flujo de este proyecto. No reimplementes nada: solo prepara la entrada y lanza el script.
 
 Peticion del usuario: $ARGUMENTS
 
-1. Si trae una ruta de imagen, copiala a `01_entrada/<nombre_corto>/referencia.png`. Si es una descripcion, guardala en
-   `01_entrada/<nombre_corto>/descripcion.txt`. Si esta vacia, procesa lo pendiente.
-2. Ejecuta en segundo plano `.venv\Scripts\python.exe -u scripts\escena.py --escena <nombre_corto> --revision nunca`.
-   Tarda entre 20 y 90 minutos. Sigue el avance en `logs/escena_<nombre_corto>_*.log`.
-3. Al terminar lee `salida/<nombre_corto>/informe.json` y mira `render_vs_referencia.png`. Resume en espanol: estado,
-   puntuacion, tiempos por etapa, objetos fallidos y rutas.
+1. Elige un nombre corto en minusculas, sin espacios ni acentos. Si ya existe `01_entrada/<nombre>` o `salida/<nombre>`, usa otro.
+2. Crea `01_entrada/<nombre>/`. Si la peticion trae la ruta de una imagen, copiala ahi como `referencia` con su misma extension.
+   Si es una descripcion, guardala en `descripcion.txt`. Si la peticion esta vacia, pregunta que quiere y para.
+3. Lanza la escena en una ventana aparte con PowerShell, desde la carpeta del proyecto, y NO esperes a que acabe:
+   `Start-Process -FilePath .\Escena.cmd -ArgumentList '--escena <nombre>'`
+4. Termina aqui tu turno, sin consultar el avance: el flujo descarga tu modelo de LM Studio para usar la memoria. Responde en espanol que
+   la escena esta en marcha en otra ventana, que tarda de 7 a 35 minutos y que al acabar escriba `/ver_escena <nombre>`.

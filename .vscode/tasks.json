@@ -8,7 +8,7 @@
       "id": "escena",
       "type": "promptString",
       "description": "Carpeta dentro de 01_entrada",
-      "default": "cocina_retro"
+      "default": "rincon"
     },
     {
       "id": "llm",
@@ -140,6 +140,56 @@
         "-m",
         "pytest",
         "-q"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "Escenas3D: comprobar el equipo",
+      "type": "process",
+      "command": "cmd.exe",
+      "args": [
+        "/d",
+        "/c",
+        "${workspaceFolder}\\scripts\\py.cmd",
+        "scripts/comprobar_equipo.py"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "Escenas3D: descargar modelos",
+      "type": "process",
+      "command": "cmd.exe",
+      "args": [
+        "/d",
+        "/c",
+        "${workspaceFolder}\\scripts\\py.cmd",
+        "scripts/descargar_modelos.py"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "Escenas3D: abrir la API",
+      "type": "process",
+      "command": "cmd.exe",
+      "args": [
+        "/d",
+        "/c",
+        "${workspaceFolder}\\scripts\\py.cmd",
+        "-u",
+        "scripts/api.py"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "Escenas3D: apagar la API",
+      "type": "process",
+      "command": "cmd.exe",
+      "args": [
+        "/d",
+        "/c",
+        "${workspaceFolder}\\scripts\\py.cmd",
+        "scripts/api.py",
+        "--detener"
       ],
       "problemMatcher": []
     },

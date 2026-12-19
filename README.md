@@ -1,31 +1,66 @@
 # Escenas3D
 
-De **una foto (o una descripción)** de un escenario a una **escena 3D con objetos separados**, a escala real y lista para Unreal.
-Todo en local y gratis: ComfyUI (SAM 3, MoGe-2, FLUX.2 Klein, TRELLIS.2), Blender 5.2 (sin interfaz, o en tu ventana abierta si tienes el addon MCP) y, si quieres, un LLM de LM Studio.
+De **una foto (o una descripción)** de un lugar a una **escena 3D con objetos separados**, a escala real y lista para Blender y Unreal.
+Todo se hace en tu PC y gratis: ComfyUI (SAM 3.1, MoGe-2, FLUX.2 Klein, TRELLIS.2), Blender y, si quieres, un LLM local.
 
-## Uso rápido
+| | |
+|---|---|
+| **Entra** | Una foto de un interior o un exterior, o un texto |
+| **Sale** | `escena.blend`, `.glb`, `.fbx`, cada objeto aparte con sus texturas, y un script que coloca todo en Unreal |
+| **Tarda** | De 7 a 35 minutos en el equipo de pruebas, según cuántos objetos nuevos haya que generar |
+
+## Qué necesitas
+- Windows 11 y una GPU con memoria suficiente. Probado solo en un Ryzen AI Max+ 395 (Radeon 8060S, 108 GB para la GPU).
+- Python 3.12, Git, [ComfyUI](https://docs.comfy.org/installation/system_requirements) y [Blender 5.2](https://www.blender.org/download/).
+- Unos 24 GB de modelos, que se descargan con un doble clic.
+- Opcional: [LM Studio](https://lmstudio.ai) (reconoce mejor los objetos), Unreal 5 y [OpenCode](https://opencode.ai).
+
+## Instalación
+Guía paso a paso para un equipo nuevo, con memoria recomendada y problemas frecuentes: **[docs/instalacion.md](docs/instalacion.md)**. En corto:
+
+1. `git clone https://github.com/etesin10/threedeeegenenv.git`
+2. Abre ComfyUI y haz doble clic en **`Descargar-Modelos.cmd`**.
+3. Doble clic en **`Comprobar.cmd`**: dice qué falta y cómo arreglarlo.
+
+## Uso
+**Con doble clic**
 1. Crea `01_entrada\mi_escena\` y deja dentro `referencia.png` (o un `descripcion.txt`).
 2. Doble clic en **`Escena.cmd`**.
-3. Recoge el resultado en `salida\mi_escena\`: `escena.blend`, `escena.glb`, `escena.fbx`, cada objeto por separado en `objetos\`,
-   y `render_vs_referencia.png` para comparar.
+3. Recoge el resultado en `salida\mi_escena\`. `render_vs_referencia.png` lo compara con tu foto.
 
-Opciones: `Escena.cmd --escena mi_escena --llm ninguno --revision pausas`.
+Para estrenarlo hay una escena lista: copia `ejemplos\rincon` dentro de `01_entrada`.
 
-- **Cerebro intercambiable**: `--llm lmstudio | ninguno | openai | claude | ollama | openrouter | gemini`, o cualquier servidor compatible
-  con OpenAI que añadas en `config.yaml`. Las claves van solo en variables de entorno.
-- **Con o sin agente**: funciona solo, o lo lleva Claude Code, Codex u OpenCode (`/generar_escena`) siguiendo `AGENTS.md`.
-- **Desde otros programas**: `Iniciar-API.cmd` abre una API local con cola y descargas. Guía: [docs/api.md](docs/api.md).
-- **Unreal**: en el editor, *Tools > Execute Python Script* y elige `salida\mi_escena\importar_en_unreal.py`.
+**Por línea de comandos**
+```powershell
+.\Escena.cmd --escena mi_escena --llm ninguno
+```
+`--llm ninguno` funciona sin LLM; `--revision pausas` para a que revises; `--continuar` sigue tras una pausa o un corte.
+Todas las opciones: [docs/configuracion.md](docs/configuracion.md#opciones-de-escenacmd).
 
-Cómo funciona, tiempos y limitaciones: [docs/escenas.md](docs/escenas.md). Estado del proyecto: [HANDOFF.md](HANDOFF.md).
+**Desde otros programas**: `Iniciar-API.cmd` abre una API local en http://127.0.0.1:8765/docs, y `Detener-API.cmd` la apaga. [docs/api.md](docs/api.md)
 
-## Requisitos
-- `..\Pipeline3D` (se reutilizan sus módulos sin modificarlos; ruta en `config.yaml`).
-- Modelos de ComfyUI: los de Pipeline3D más `checkpoints/sam3.1_multiplex_fp16.safetensors` y
-  `geometry_estimation/moge_2_vitl_normal_fp16.safetensors` (Comfy-Org/MoGe en Hugging Face, MIT, 662 MB).
-- El entorno `.venv` se crea solo la primera vez.
+**Con un agente**: abre esta carpeta en OpenCode y escribe `/generar_escena` con la ruta de la foto o la descripción. Vale un modelo local, sin Claude
+ni cuentas. También sirve Claude Code o Codex: todos leen `AGENTS.md`. [docs/opencode.md](docs/opencode.md)
 
-## Créditos
-Ideas de flujo (cámara igualada, maqueta gris, ruta por objeto, instancias, pausas) inspiradas en
-[sensei-environment-workflow](https://github.com/UnrealSensei/sensei-environment-workflow) (MIT); no se copió código ni texto.
-Texturas de [Poly Haven](https://polyhaven.com) (CC0).
+**En Unreal**: *Tools > Execute Python Script* y elige `salida\mi_escena\importar_en_unreal.py`.
+
+## Documentación
+| Guía | Para qué |
+|---|---|
+| [instalacion.md](docs/instalacion.md) | Ponerlo en marcha en otro equipo |
+| [configuracion.md](docs/configuracion.md) | Dónde está cada ajuste, variables de entorno y opciones |
+| [modelos.md](docs/modelos.md) | Qué modelos usa, de dónde salen, cuánto ocupan y su licencia |
+| [escenas.md](docs/escenas.md) | Uso detallado, tiempos medidos y limitaciones |
+| [arquitectura.md](docs/arquitectura.md) | Cómo está hecho y qué hace cada archivo |
+| [api.md](docs/api.md) | API local |
+| [opencode.md](docs/opencode.md) | Usarlo solo con OpenCode y un modelo local |
+| [code_review.md](docs/code_review.md) | Última revisión del código |
+| [HANDOFF.md](HANDOFF.md) | Estado del proyecto y siguientes pasos |
+
+## Licencias
+- **Código**: este repositorio todavía no declara licencia.
+- **Modelos**: cada uno tiene la suya. MoGe-2 figura como **no comercial** en la página de sus autores: lee [docs/modelos.md](docs/modelos.md#licencias) antes de
+  usar los resultados en algo comercial.
+- **Texturas y cielo**: [Poly Haven](https://polyhaven.com) (CC0).
+- Ideas de flujo (cámara igualada, maqueta gris, ruta por objeto, instancias, pausas) inspiradas en
+  [sensei-environment-workflow](https://github.com/UnrealSensei/sensei-environment-workflow) (MIT); no se copió código ni texto.
