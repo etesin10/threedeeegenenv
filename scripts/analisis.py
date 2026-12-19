@@ -136,10 +136,15 @@ def analizar(cerebro, imagenes: list[Path], carpeta: Path, log, solo_texto: bool
         objetos, fuente = vocabulario(), "vocabulario"
         texto = " ".join(f.read_text(encoding="utf-8", errors="ignore") for f in sorted(carpeta.glob("*.txt")))
         ms = mencionados(texto)
+        suelo = re.search(r"\b(?:suelo|piso) de (\w+)", texto.lower()) or re.search(r"\b(\w+) floor\b", texto.lower())
         redonda = re.search(r"\bmes(?:a|ita)s?\b(?: \w+){0,3} redond|\bround (?:\w+ ){0,3}table", texto.lower())
         for o in objetos:                              # sin foto del usuario, su texto es el inventario
             if redonda and o["plantilla"] == "mesa":
                 o["descripcion"] = "round " + o["descripcion"]
+            if o["tipo"] == "suelo" and suelo:
+                o["descripcion"] = f"{suelo[1]} floor"
+            if o["tipo"] == "estanteria" and re.search(r"\blibros?\b|\bbooks?\b", texto.lower()):
+                o["descripcion"] += " with books"
             o["mencion"] = 1 if o["tipo"] in ms else -1 if ms and solo_texto else 0
         if ms:
             log("  el texto nombra: " + ", ".join(sorted(ms)))

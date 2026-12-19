@@ -12,7 +12,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).parent))
 import util  # noqa: E402
 
-INTOCABLES = ("metal", "negro", "patas", "canto", "goma", "bajo", "tirador", "panel", "esfera", "zocalo", "encimera", "barra")
+INTOCABLES = ("metal", "negro", "patas", "canto", "goma", "bajo", "tirador", "panel", "esfera", "zocalo", "encimera", "barra", *(f"libro{i}" for i in range(6)))
 
 
 def lin(c):

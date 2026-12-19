@@ -390,7 +390,7 @@ def _madera_de_foto(c: Ctx, e: dict, img) -> None:
     """Veta de los muebles de la foto, compartida por todos. Si algo falla, queda la madera de Poly Haven."""
     f = c.tmp / "madera_foto.json"
     if not f.exists():
-        arm = [o for o in e["objetos"] if o["plantilla"] in ("armario", "estanteria") and mt.familia_de(o.get("descripcion", ""), "madera") == "madera"]
+        arm = [o for o in e["objetos"] if o["plantilla"] == "armario" and mt.familia_de(o.get("descripcion", ""), "madera") == "madera"]
         if not arm:
             return
         mejor = None
@@ -445,7 +445,7 @@ def _suelo(c: Ctx, e, img, desc, color, d: Path) -> dict:
               "and colors, perfectly flat orthographic view, sharp, uniform diffuse lighting, no shadows, no objects, no perspective.")
         d.mkdir(parents=True, exist_ok=True)
         tex = d / "T_suelo_generado.png"
-        _textura_flux(c, mt.rellenar_repitiendo(t), t[..., 3] > 127, pr, "suelo").save(tex)
+        mt.aplanar(_textura_flux(c, mt.rellenar_repitiendo(t), t[..., 3] > 127, pr, "suelo")).save(tex)
         c._soltar_comfy()
         final = d / "T_suelo_BaseColor.jpg"
         final.unlink(missing_ok=True)

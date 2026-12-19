@@ -249,8 +249,19 @@ def igualar_contraste(tex: Image.Image, foto: np.ndarray, m: np.ndarray, tope=2.
     quiero, tengo = (float(np.subtract(*np.percentile(d, (90, 10)))) for d in (_detalle(foto, m)[1][m], _detalle(a)[1]))
     g = float(np.clip(1.3 * quiero / max(tengo, 1e-3), 1, tope))   # 1.3: la curva de AgX aplana el contraste
     t = a_lineal(np.asarray(tex.convert("RGB"), float) / 255)
-    med = np.exp(np.log(np.maximum(t, 2e-3)).reshape(-1, 3).mean(0))
-    return Image.fromarray((a_srgb(med * (np.maximum(t, 2e-3) / med) ** g) * 255).astype(np.uint8))
+    Y = np.maximum(t @ [.2126, .7152, .0722], 2e-3)[..., None]
+    return Image.fromarray((a_srgb(t * (Y / np.exp(np.log(Y).mean())) ** (g - 1)) * 255).astype(np.uint8))   # solo la luz: el matiz no se exagera
+
+
+def aplanar(img: Image.Image) -> Image.Image:
+    """Quita manchas de luz y de color grandes, que al repetir la textura se verian como un estampado."""
+    from scipy import ndimage
+    l = np.log(np.maximum(a_lineal(np.asarray(img.convert("RGB"), float) / 255), 2e-3))
+    h = l.shape[0]
+    Y = l.mean(-1, keepdims=True)
+    f = lambda x, s: np.dstack([ndimage.gaussian_filter(x[..., k], s, mode="wrap") for k in range(x.shape[-1])])
+    luz, tono = Y - f(Y, h / 6) + Y.mean(), l - Y
+    return Image.fromarray((a_srgb(np.exp(luz + tono - f(tono, h / 14) + tono.reshape(-1, 3).mean(0))) * 255).astype(np.uint8))
 
 
 def hacer_mosaico(img: Image.Image, mezcla=.18) -> Image.Image:
@@ -288,6 +299,9 @@ def para_objeto(o: dict, img: np.ndarray, bib: Biblioteca, destino: Path, colore
         # la veta de las texturas corre en U; en puertas va en vertical
         mat = {"cuerpo": mad, "frente": {**mad, "girar": not mad.get("girar", False)}, "marco": mad, "tirador": BRONCE,
                "zocalo": NEGRO, "encimera": {"color": colores_escena.get("encimera", [.62, .42, .32]), "rug": .38}, "metal": CROMO}
+        if pl == "estanteria" and any(x in desc for x in ("book", "libro")) and "empty" not in desc:
+            mat |= {f"libro{i}": {"color": x, "rug": .7} for i, x in enumerate(colores_dominantes(img, m, 6))}
+            return mat, {"libros": True}
         return mat, {}
     if pl == "mesa":
         dinette = any(x in desc for x in METALICO) or _metalica(img, m)

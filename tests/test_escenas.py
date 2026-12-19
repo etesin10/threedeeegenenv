@@ -611,3 +611,22 @@ def test_el_texto_hace_de_inventario(tmp_path):
     assert d["mesa_centro"] == "round coffee table"
     r = {o["tipo"]: o.get("mencion", 0) for o in analisis.analizar(SinLLM(), [], tmp_path, print, False)["objetos"]}
     assert r["silla"] == 0
+
+
+def test_dos_tamanos_muy_distintos_son_dos_modelos():
+    import disposicion as D
+    os_ = [{"objeto": "planta", "unico": False, "ruta": "trellis", "medidas": [.4, .4, z]} for z in (1.44, .14, 1.3, .16)]
+    D._numerar(os_)
+    assert [o["asset"] for o in os_] == ["planta", "planta_tipo2", "planta", "planta_tipo2"]
+
+
+def test_aplanar_quita_manchas_y_deja_el_dibujo():
+    import materiales as mt
+    import numpy as np
+    from PIL import Image
+    y, x = np.mgrid[:256, :256]
+    base = np.where((x // 8) % 2, 150, 110).astype(float)
+    a = np.dstack([base * (1 + .3 * np.sin(x / 256 * 2 * np.pi)), base, base]).clip(0, 255).astype(np.uint8)
+    r = np.asarray(mt.aplanar(Image.fromarray(a))).astype(float)
+    columnas = r[:, :, 0].reshape(256, 16, 16).mean((0, 2))
+    assert np.ptp(columnas) < 40 and r[..., 1].std() > 12

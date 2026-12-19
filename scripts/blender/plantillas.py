@@ -5,6 +5,7 @@ Convencion: base centrada en el origen, ancho en X, frente hacia -Y, Z arriba.
 Cada malla lleva un material cuyo nombre es el "hueco" (cuerpo, frente, tirador...), que luego se resuelve.
 """
 import math
+import random
 
 import bmesh
 import bpy
@@ -217,11 +218,18 @@ def armario(w, d, h, p):
 
 def estanteria(w, d, h, p):
     n, g = max(2, int(p.get("baldas", round(h / .34)))), .022
+    azar = random.Random(7)
     o = [caja(-w / 2, -w / 2 + g, -d / 2, d / 2, 0, h, "cuerpo"), caja(w / 2 - g, w / 2, -d / 2, d / 2, 0, h, "cuerpo"),
          caja(-w / 2 + g, w / 2 - g, d / 2 - .008, d / 2, 0, h, "cuerpo", .001)]
     for i in range(n + 1):
         z = .04 + i * (h - .04 - g) / n
         o.append(caja(-w / 2 + g, w / 2 - g, -d / 2, d / 2 - .008, z, z + g, "cuerpo", .002))
+        if p.get("libros") and i < n:                   # lomos de ancho, alto y fondo variados; la fila no llega siempre al final
+            hueco, x, fin = (h - .04 - g) / n - g, -w / 2 + g + .006, (w / 2 - g) * azar.uniform(.35, .97)
+            while x < fin:
+                a, alto, f = azar.uniform(.016, .042), min(hueco - .02, hueco * azar.uniform(.62, .92)), d * azar.uniform(.5, .7)
+                o.append(caja(x, x + a - .0015, d / 2 - .01 - f, d / 2 - .01, z + g, z + g + alto, f"libro{azar.randrange(6)}", .0015, 1))
+                x += a
     return o
 
 

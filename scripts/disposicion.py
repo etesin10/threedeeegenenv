@@ -398,11 +398,21 @@ def _apoyos(objs, c):
 
 def _numerar(objs):
     n: dict[str, int] = {}
+    altos: dict[str, list[float]] = {}
     for o in objs:
         base = slug(o["objeto"])
         n[base] = n.get(base, 0) + 1
         o["instancia"] = f"{base}_{n[base]}"
         o["asset"] = o["instancia"] if o["unico"] else base
+        if not o["unico"]:                             # una maceta de mesa y una planta de suelo no son el mismo modelo
+            for i, alto in enumerate(clases := altos.setdefault(base, [])):
+                if max(alto, o["medidas"][2]) < 2 * min(alto, o["medidas"][2]):
+                    break
+            else:
+                i = len(clases)
+                clases.append(o["medidas"][2])
+            if i and o["ruta"] != "plano":
+                o["asset"] = f"{base}_tipo{i + 1}"
 
 
 def _lim(o, j):
