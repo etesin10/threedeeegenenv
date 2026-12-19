@@ -638,3 +638,16 @@ def test_modelo_de_biblioteca_toma_la_altura_de_la_escena():
     pts = np.random.default_rng(0).uniform([0, 0, 0], [.3, .3, .8], (5000, 3))
     assert abs(objetos.escala_base([{"medidas": [.6, .6, 1.44]}], pts) - 1.8) < .02
     assert objetos.escala_base([{"medidas": [.6, .6, .82]}], pts) == 1.0
+
+
+def test_el_llm_llama_a_los_armarios_como_quiera(tmp_path):
+    import analisis
+
+    class LLM:
+        def preguntar(self, *a, **k):
+            return {"objetos": [{"nombre": n, "consulta": q, "instancias": 3} for n, q in
+                                (("gabinete_alto", "cabinet"), ("estufa", "stove"), ("mesa", "dining table"))]}
+    r = {o["tipo"]: o for o in analisis.analizar(LLM(), [], tmp_path, print)["objetos"]}
+    assert r["armario_alto"]["max"] == 24 and "armario_bajo" in r
+    assert analisis.tipo_de("kitchen base cabinet") == "armario_bajo" and analisis.tipo_de("gabinete inferior") == "armario_bajo"
+    assert analisis.tipo_de("wooden wall cabinet") == "armario_alto"

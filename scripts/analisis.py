@@ -149,6 +149,9 @@ def analizar(cerebro, imagenes: list[Path], carpeta: Path, log, solo_texto: bool
         if ms:
             log("  el texto nombra: " + ", ".join(sorted(ms)))
     hay = {o["tipo"] for o in objetos}
+    if fuente == "llm" and hay & {"cocina", "nevera"} and hay & {"armario_alto", "armario_bajo"}:
+        for t in {"armario_alto", "armario_bajo"} - hay:   # el LLM suele juntar los altos y los bajos: se buscan ambos y la altura decide
+            objetos.append(_entrada(t, t, CATALOGO[t]["consulta"], {}) | {"max": CATALOGO[t]["max"]})
     for t in ARQUITECTURA:
         if t not in hay:
             objetos.append(_entrada(t, t, CATALOGO[t]["consulta"], {}) | {"max": CATALOGO[t]["max"]})
