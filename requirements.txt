@@ -8,3 +8,6 @@ trimesh
 scipy
 networkx
 pytest
+fastapi
+uvicorn
+python-multipart
