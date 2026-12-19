@@ -8,8 +8,10 @@ if exist "%VPY%" goto :ejecutar
 
 echo [Escenas3D] No hay entorno .venv en "%RAIZ%". Creandolo (solo la primera vez, 1-3 min)...
 set "BASE="
-where py >nul 2>nul && set "BASE=py -3.12"
-if not defined BASE (where python >nul 2>nul && set "BASE=python")
+REM el primero que arranque de verdad: Python 3.12, cualquier otro del lanzador, o el del PATH
+py -3.12 -c "" >nul 2>nul && set "BASE=py -3.12"
+if not defined BASE (py -3 -c "" >nul 2>nul && set "BASE=py -3")
+if not defined BASE (python -c "" >nul 2>nul && set "BASE=python")
 if not defined BASE (
   echo [Escenas3D] ERROR: no encuentro Python. Instala Python 3.12 desde python.org y vuelve a ejecutar.
   exit /b 1
