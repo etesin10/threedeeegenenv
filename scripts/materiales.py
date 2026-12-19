@@ -84,13 +84,64 @@ def color_comun(img: np.ndarray, objs: list[dict]) -> list[float] | None:
     return a_srgb(np.clip(luz * nivel / max(luz @ Y, 1e-4), 0, 1)).tolist()
 
 
+def rellenar_repitiendo(t: np.ndarray, margen=24) -> np.ndarray:
+    """Como rellenar, para dibujos que se repiten: lo tapado se copia del mismo parche desplazado lo que mejor encaja."""
+    from scipy import ndimage
+    H, W = t.shape[:2]
+    libre = ~ndimage.binary_dilation(t[..., 3] <= 127, iterations=margen)
+    if libre.all() or libre.mean() < .15:
+        return rellenar(t, margen)
+    # fuera el degradado de luz de la foto: si no, encajaria la sombra y no el dibujo
+    def suave(m, s):
+        p = np.maximum(ndimage.gaussian_filter(m.astype(float), s), 1e-4)
+        return np.dstack([ndimage.gaussian_filter(lin[..., k] * m, s) / p for k in range(3)])
+    lin = np.log(np.maximum(a_lineal(t[..., :3].astype(float) / 255), 2e-3))
+    fondo = suave(libre, H / 7)
+    sombra = ndimage.gaussian_filter((lin - fondo).mean(-1) * libre, H / 60) / np.maximum(ndimage.gaussian_filter(libre.astype(float), H / 60), .05)
+    libre &= ~ndimage.binary_dilation(sombra < -max(.28, 3 * float(np.median(np.abs((lin - fondo).mean(-1)[libre])))), iterations=margen // 2)
+    if libre.mean() < .15:
+        return rellenar(t, margen)
+    fondo = suave(libre, H / 7)
+    t = np.dstack([a_srgb(np.exp(lin - fondo + fondo[libre].mean(0))) * 255, t[..., 3]]).astype(np.uint8)
+    n = 96
+    det = ndimage.gaussian_filter((lin - fondo).mean(-1) * libre, H / n / 2)
+    ch = np.asarray(Image.fromarray(det.astype(np.float32)).resize((n, n), Image.BOX)).astype(float)
+    ml = np.asarray(Image.fromarray((libre * 255).astype(np.uint8)).resize((n, n), Image.BOX)) > 250
+    M = {}
+    for dy in range(0, n * 3 // 4):
+        for dx in range(-n * 3 // 4, n * 3 // 4):
+            if max(abs(dy), abs(dx)) < n // 10:
+                continue
+            a = (slice(dy, n), slice(max(dx, 0), n + min(dx, 0)))
+            b = (slice(0, n - dy), slice(max(-dx, 0), n - max(dx, 0)))
+            z = ml[a] & ml[b]
+            if z.sum() > n * n * .05:
+                u, v = ch[a][z], ch[b][z]
+                M[dy, dx] = -float(np.corrcoef(u, v)[0, 1]) if u.std() > 1e-6 and v.std() > 1e-6 else 0.0
+    # solo los desplazamientos que son un pico de parecido: los periodos del dibujo
+    notas = [(v, dy, dx) for (dy, dx), v in M.items()
+             if all(v <= M.get((dy + i, dx + j), 1) for i in (-2, -1, 0, 1, 2) for j in (-2, -1, 0, 1, 2))]
+    sal, hecho = t[..., :3].copy(), libre.copy()
+    yy, xx = np.mgrid[:H, :W]
+    for _, dy, dx in sorted(notas)[:60]:
+        for s in (1, -1):
+            y, x = yy + s * dy * H // n, xx + s * dx * W // n
+            z = ~hecho & (y >= 0) & (y < H) & (x >= 0) & (x < W)
+            z[z] = libre[y[z], x[z]]
+            sal[z] = t[y[z], x[z], :3]
+            hecho |= z
+        if hecho.all():
+            break
+    return rellenar(np.dstack([sal, np.where(hecho, 255, 0)]).astype(np.uint8), 0)
+
+
 def rellenar(t: np.ndarray, margen=12) -> np.ndarray:
     """RGBA -> RGB con lo tapado (alfa 0) sustituido por lo visible mas cercano."""
     from scipy import ndimage
     tapado = t[..., 3] <= 127
     if not tapado.any() or tapado.all():
         return t[..., :3]
-    ancho = ndimage.binary_dilation(tapado, iterations=margen)
+    ancho = ndimage.binary_dilation(tapado, iterations=margen) if margen else tapado
     if ancho.all():
         ancho = tapado
     _, (iy, ix) = ndimage.distance_transform_edt(ancho, return_indices=True)

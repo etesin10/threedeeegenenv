@@ -445,7 +445,7 @@ def _suelo(c: Ctx, e, img, desc, color, d: Path) -> dict:
               "and colors, perfectly flat orthographic view, sharp, uniform diffuse lighting, no shadows, no objects, no perspective.")
         d.mkdir(parents=True, exist_ok=True)
         tex = d / "T_suelo_generado.png"
-        _textura_flux(c, mt.rellenar(t, 24), t[..., 3] > 127, pr, "suelo").save(tex)
+        _textura_flux(c, mt.rellenar_repitiendo(t), t[..., 3] > 127, pr, "suelo").save(tex)
         c._soltar_comfy()
         final = d / "T_suelo_BaseColor.jpg"
         final.unlink(missing_ok=True)

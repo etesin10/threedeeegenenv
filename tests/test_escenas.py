@@ -559,3 +559,14 @@ def test_mesa_gris_no_sale_de_madera(tmp_path):
     img[40:, ::4] = (20, 20, 20)
     img[40:, 1::4] = 250
     assert mt.para_objeto(o, img, None, tmp_path, {})[1]["estilo"] == "dinette"
+
+
+def test_rellenar_repitiendo_continua_el_dibujo():
+    import materiales as mt
+    import numpy as np
+    y, x = np.mgrid[:384, :384]
+    d = np.where((x // 64 + y // 64) % 2, 210, 120).astype(np.uint8)
+    t = np.dstack([d, d, d, np.full_like(d, 255)])
+    t[150:190, :300, :3], t[150:190, :300, 3] = 0, 0
+    r = mt.rellenar_repitiendo(t, 4)
+    assert np.corrcoef(r[150:190, 8:290, 0].ravel(), d[150:190, 8:290].ravel())[0, 1] > .8
