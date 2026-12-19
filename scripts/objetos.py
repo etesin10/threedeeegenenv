@@ -387,6 +387,15 @@ def generar_codigo(ctx, t: dict, carpeta: Path, img: np.ndarray) -> dict | None:
 
 
 # ------------------------------------------------------------------ ajuste de pose con la malla real
+def es_de_revolucion(pts: np.ndarray) -> bool:
+    """Tarros, tazas, botellas...: el mismo radio en todas las direcciones, se llamen como se llamen."""
+    c = (pts[:, :2].max(0) + pts[:, :2].min(0)) / 2
+    d = pts[:, :2] - c
+    r, k = np.hypot(*d.T), ((np.arctan2(d[:, 1], d[:, 0]) / np.pi + 1) * 8).astype(int) % 16
+    p = np.array([np.percentile(r[k == i], 97) if (k == i).sum() > 20 else 0 for i in range(16)])
+    return bool(p.min() > 0 and p.std() / p.mean() < .05)
+
+
 def escala_base(insts: list[dict], pts: np.ndarray) -> float:
     """Un modelo de la biblioteca conserva la altura con la que se creo: aqui se lleva a la que toca en esta escena."""
     k = float(np.median([o["medidas"][2] for o in insts]) / max(np.ptp(pts[:, 2]), 1e-3))
@@ -408,7 +417,7 @@ def ajustar_instancias(insts: list[dict], glb: str, escena: dict, prof: np.ndarr
         g = r["giro"]
         cam = escena["marco"]["t"]
         frente = float(np.arctan2(cam[0] - r["x"], -(cam[1] - r["y"])))   # giro con el que su cara (-Y) mira a la camara
-        if chico and o["tipo"] in REDONDOS:            # la silueta no distingue el giro: que se vea el dibujo, como en la foto
+        if chico and (o["tipo"] in REDONDOS or es_de_revolucion(pts)):            # la silueta no distingue el giro: que se vea el dibujo, como en la foto
             g = frente
         if o.get("mira_a") and mesas:                  # una silla mira a la mesa si la foto no lo contradice
             t = min(mesas, key=lambda t: np.hypot(t["pos"][0] - o["pos"][0], t["pos"][1] - o["pos"][1]))

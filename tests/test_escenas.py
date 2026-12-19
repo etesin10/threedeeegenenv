@@ -675,3 +675,13 @@ def test_peticion_con_campos_extra():
     import cerebro
     p = cerebro.peticion_openai({"base_url": "http://x/v1", "extra": {"reasoning_effort": "none"}}, "m", "s", "p", [], 10)
     assert p["json"]["reasoning_effort"] == "none"
+
+
+def test_un_tarro_es_de_revolucion_y_una_caja_no():
+    import objetos
+    import numpy as np
+    a = np.random.default_rng(0).uniform(0, 2 * np.pi, 6000)
+    z = np.linspace(0, 1, 6000)
+    assert objetos.es_de_revolucion(np.column_stack([np.cos(a), np.sin(a), z]))
+    q = np.random.default_rng(1).uniform(-1, 1, (6000, 3))
+    assert not objetos.es_de_revolucion(q)
