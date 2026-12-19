@@ -87,6 +87,17 @@ Corridas enteras, sin intervención:
 Por etapa, en la cocina con LM Studio: analizar 73 s, medir 49 s, maqueta 4 s, **objetos 1401 s**, materiales 49 s, ensamblar 80 s,
 revisar 34 s, exportar 16 s.
 
+Con los modelos de TRELLIS.2 ya en la biblioteca, desde `preparar` o `medir`:
+
+| Escena | LLM | Objetos | Total |
+|---|---|---|---|
+| Exterior, edificio de madera | LM Studio | 144 | 11,2 min |
+| Exterior, edificio de madera | ninguno | 144 | 9,6 min |
+| Cocina | LM Studio | 26 | 7,1 min |
+| Cocina, con un jarrón nuevo (3,8 min) | ninguno | 27 | 11,2 min |
+
+La primera vez, los tres coches del exterior sumaron unos 20 min más (7,8 la pickup, unos 6 cada uno de los otros dos).
+
 Casi todo el tiempo es TRELLIS.2: de 3 a 5 min por modelo distinto, 8-14 min un azucarero y 20 min un sillón (los objetos macizos tardan más).
 Las instancias repetidas no cuentan: cuatro sillas cuestan lo mismo que una.
 Aparte, volver a cargar `qwen3-coder-next` en LM Studio al terminar tarda entre 2 y 8 min. La escena ya está lista mientras tanto.
