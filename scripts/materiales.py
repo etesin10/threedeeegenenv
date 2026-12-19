@@ -70,13 +70,31 @@ def colores_dominantes(img: np.ndarray, m: np.ndarray, k=3) -> list[list[float]]
 
 
 def color_comun(img: np.ndarray, objs: list[dict]) -> list[float] | None:
-    """Color de un juego de muebles: mediana de sus colores ponderada por lo que se ve de cada uno."""
+    """Color de un juego de muebles: luminosidad mediana, y matiz de la luz que devuelven entre todos.
+
+    En sombra la foto aplasta el canal debil y la madera parece mas saturada de lo que es: mandan las zonas iluminadas."""
     if not objs:
         return None
     cs = a_lineal(np.array([color_mascara(img, geo.cargar_mascara(o["mascara"])) for o in objs]))
     orden = np.argsort(cs.sum(1))
     w = np.cumsum([objs[i]["area"] for i in orden])
-    return a_srgb(cs[orden[int(np.searchsorted(w, w[-1] / 2))]]).tolist()
+    Y = np.array([.2126, .7152, .0722])
+    nivel = cs[orden[int(np.searchsorted(w, w[-1] / 2))]] @ Y
+    luz = np.average(cs, axis=0, weights=[o["area"] for o in objs])
+    return a_srgb(np.clip(luz * nivel / max(luz @ Y, 1e-4), 0, 1)).tolist()
+
+
+def rellenar(t: np.ndarray, margen=12) -> np.ndarray:
+    """RGBA -> RGB con lo tapado (alfa 0) sustituido por lo visible mas cercano."""
+    from scipy import ndimage
+    tapado = t[..., 3] <= 127
+    if not tapado.any() or tapado.all():
+        return t[..., :3]
+    ancho = ndimage.binary_dilation(tapado, iterations=margen)
+    if ancho.all():
+        ancho = tapado
+    _, (iy, ix) = ndimage.distance_transform_edt(ancho, return_indices=True)
+    return t[iy, ix, :3]
 
 
 # ------------------------------------------------------------------ Poly Haven
@@ -223,6 +241,8 @@ def para_objeto(o: dict, img: np.ndarray, bib: Biblioteca, destino: Path, colore
     if pl == "mesa":
         dinette = any(x in desc for x in METALICO) or _metalica(img, m)
         top = {"color": c, "rug": .3}
+        if not dinette and 1 - min(c[:3]) / max(max(c[:3]), .05) < .4 and familia_de(desc, "") != "madera":   # gris o blanca: no es madera vista
+            return {"cuerpo": top, "tablero": top, "patas": top}, {"estilo": "madera"}
         if not dinette:
             mad = bib.familia("madera", c, destino)
             return {"cuerpo": mad, "tablero": mad, "patas": mad}, {"estilo": "madera"}
@@ -242,4 +262,5 @@ def _metalica(img, m) -> bool:
     s = ys > np.percentile(ys, 55)
     p = img[ys[s], xs[s]].astype(float) / 255
     sat = (p.max(1) - p.min(1)) / np.maximum(p.max(1), .05)
-    return bool(np.median(sat) < .42 and p.max(1).std() > .17)
+    c = color_mascara(img, m)                          # el tablero tampoco puede tener color de madera
+    return bool(1 - min(c) / max(max(c), .05) < .4 and np.median(sat) < .62 and p.max(1).std() > .15)

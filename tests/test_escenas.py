@@ -412,7 +412,9 @@ def test_color_comun_de_un_juego_de_muebles(tmp_path):
         Image.fromarray(m).save(tmp_path / f"{i}.png")
         objs.append({"mascara": str(tmp_path / f"{i}.png"), "area": a})
     c = np.array(materiales.color_comun(img, objs)) * 255
-    assert np.allclose(c, (120, 60, 20), atol=2)
+    Y = np.array([.2126, .7152, .0722])
+    lum = lambda x: float(materiales.a_lineal(np.array(x) / 255) @ Y)
+    assert abs(lum(c) - lum((120, 60, 20))) < .004 and c[0] > c[1] > c[2] > 20     # nivel de la mediana, matiz de lo iluminado
     assert materiales.color_comun(img, []) is None
 
 
@@ -526,3 +528,34 @@ def test_blender_headless_ni_pregunta(monkeypatch):
     from pathlib import Path
     s = _selector(monkeypatch, 1, "headless")
     assert s.ejecutar({}, Path("x.py"), [], "prueba_mcp", 5) == "headless" and not s.resumen["avisos"]
+
+
+def test_color_comun_toma_el_matiz_de_lo_iluminado(monkeypatch):
+    import materiales as mt
+    cols = iter([[.66, .42, .22], [.36, .17, .03], [.35, .16, .03]])
+    monkeypatch.setattr(mt, "color_mascara", lambda *a: next(cols))
+    monkeypatch.setattr(mt.geo, "cargar_mascara", lambda r: None)
+    c = mt.color_comun(None, [{"mascara": "", "area": a} for a in (10, 20, 10)])
+    assert c[0] < .45 and 1 - c[2] / c[0] < .85
+
+
+def test_rellenar_tapa_lo_que_no_es_suelo():
+    import materiales as mt
+    import numpy as np
+    t = np.full((60, 60, 4), 255, np.uint8)
+    t[..., :3] = 200
+    t[20:30, :, :3], t[20:30, :, 3] = 0, 0
+    assert mt.rellenar(t, 3).min() == 200
+
+
+def test_mesa_gris_no_sale_de_madera(tmp_path):
+    import materiales as mt
+    import numpy as np
+    from PIL import Image
+    Image.fromarray(np.full((80, 80), 255, np.uint8)).save(tmp_path / "m.png")
+    o = {"mascara": str(tmp_path / "m.png"), "tipo": "mesa", "plantilla": "mesa", "descripcion": "dining table"}
+    img = np.full((80, 80, 3), (165, 150, 125), np.uint8)
+    assert mt.para_objeto(o, img, None, tmp_path, {})[0]["tablero"].get("tex") is None
+    img[40:, ::4] = (20, 20, 20)
+    img[40:, 1::4] = 250
+    assert mt.para_objeto(o, img, None, tmp_path, {})[1]["estilo"] == "dinette"

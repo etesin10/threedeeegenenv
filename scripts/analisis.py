@@ -102,7 +102,7 @@ def normalizar(objetos: list[dict]) -> list[dict]:
 
 def vocabulario() -> list[dict]:
     """Sin LLM: probar todo el catalogo; la segmentacion descarta lo que no esta."""
-    return [_entrada(t, t, c["consulta"], {"descripcion": c["consulta"]}) | {"max": c["max"]} for t, c in CATALOGO.items()]
+    return [_entrada(t, t, c["consulta"], {"descripcion": c["consulta"] + (", any exposed metal frame is polished neutral silver chrome" if t in ("silla", "taburete") else "")}) | {"max": c["max"]} for t, c in CATALOGO.items()]
 
 
 def analizar(cerebro, imagenes: list[Path], carpeta: Path, log) -> dict:

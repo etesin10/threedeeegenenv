@@ -412,10 +412,7 @@ def _madera_de_foto(c: Ctx, e: dict, img) -> None:
                 mejor = (nota, t, lado)
         _, t, lado = mejor
         try:
-            if (t[..., 3] <= 127).any() and (t[..., 3] > 127).any():   # lo tapado se rellena con la madera de al lado
-                from scipy import ndimage
-                _, (iy, ix) = ndimage.distance_transform_edt(ndimage.binary_dilation(t[..., 3] <= 127, iterations=12), return_indices=True)
-                t[..., :3] = t[iy, ix, :3]
+            t[..., :3] = mt.rellenar(t)                 # lo tapado se rellena con la madera de al lado
             tex = _textura_flux(c, t[..., :3], t[..., 3] > 127,
                                 "Seamless tileable flat texture scan of this exact wood veneer, same wood species, same color and same visible grain, "
                                 "grain running vertically, one continuous wood surface, uniform diffuse lighting, no doors, no handles, no joints, no shadows.", "madera")
@@ -448,7 +445,7 @@ def _suelo(c: Ctx, e, img, desc, color, d: Path) -> dict:
               "and colors, perfectly flat orthographic view, sharp, uniform diffuse lighting, no shadows, no objects, no perspective.")
         d.mkdir(parents=True, exist_ok=True)
         tex = d / "T_suelo_generado.png"
-        _textura_flux(c, t[..., :3], t[..., 3] > 127, pr, "suelo").save(tex)
+        _textura_flux(c, mt.rellenar(t, 24), t[..., 3] > 127, pr, "suelo").save(tex)
         c._soltar_comfy()
         final = d / "T_suelo_BaseColor.jpg"
         final.unlink(missing_ok=True)
