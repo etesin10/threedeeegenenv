@@ -655,9 +655,20 @@ def test_el_llm_llama_a_los_armarios_como_quiera(tmp_path):
 
 def test_breve_no_repite_adornos_del_llm():
     import objetos
-    assert objetos.breve("jar", "cream ceramic lidded jar with painted orange butterfly motif") == "lidded jar made of ceramic"
-    assert objetos.breve("chair", "olive green vinyl dining chair with chrome tubular frame") == "tubular chair made of chrome and vinyl"
-    assert objetos.breve("rooster", "small ceramic rooster figurine with red comb and multicolor body") == "rooster made of ceramic"
+    assert objetos.breve("jar", "cream ceramic lidded jar with painted orange butterfly motif") == "lidded jar"
+    assert objetos.breve("chair", "green upholstered vinyl chair with chrome frame") == "upholstered chair made of vinyl with chrome parts"
+    assert objetos.breve("rooster", "small ceramic rooster figurine with red comb and multicolor body") == "rooster"
+
+
+def test_distancia_color_prefiere_la_referencia_parecida(tmp_path):
+    import objetos
+    from PIL import Image
+    for n, c in {"foto": (70, 60, 20), "verde": (90, 95, 40), "cromo": (180, 180, 185)}.items():
+        im = Image.new("RGB", (256, 256), "white")
+        im.paste(c, (60, 60, 200, 200))
+        im.save(tmp_path / f"{n}.png")
+    d = {n: objetos.distancia_color(tmp_path / f"{n}.png", tmp_path / "foto.png") for n in ("verde", "cromo")}
+    assert d["verde"] * 2 < d["cromo"]
 
 
 def test_peticion_con_campos_extra():

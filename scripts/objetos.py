@@ -45,9 +45,10 @@ def sin_colores(desc: str) -> str:
     return " ".join(COLORES.sub(" ", desc).split()) or desc
 
 
-MATERIALES = ("chrome", "steel", "brass", "copper", "iron", "metal", "glass", "ceramic", "porcelain", "clay", "terracotta", "marble", "stone", "leather",
+MATERIALES = ("chrome", "steel", "brass", "copper", "iron", "metal", "glass", "terracotta", "marble", "stone", "leather",
               "vinyl", "velvet", "fabric", "linen", "wicker", "rattan", "wooden", "wood", "oak", "walnut", "pine", "plastic", "paper")
-FORMAS = ("lidded", "round", "square", "oval", "folding", "tubular")
+METALES = ("chrome", "steel", "brass", "copper", "iron", "metal")
+FORMAS = ("upholstered", "padded", "lidded", "round", "square", "oval", "folding", "tubular")
 
 
 def breve(consulta: str, desc: str) -> str:
@@ -55,7 +56,9 @@ def breve(consulta: str, desc: str) -> str:
     ps = re.findall(r"[a-z]+", re.sub(r"\blid\b", "lidded", desc.lower()))
     mats = [m for m in MATERIALES if m in ps and m not in consulta and not (m == "wood" and "wooden" in ps)]
     forma = [f for f in FORMAS if f in ps and f not in consulta]
-    return " ".join(forma + [consulta]) + (f" made of {' and '.join(mats[:3])}" if mats else "")
+    return " ".join(forma + [consulta]) + "".join(
+        f" {con} {' and '.join(x)}{fin}" for con, x, fin in (("made of", [m for m in mats if m not in METALES][:2], ""),
+                                                          ("with", [m for m in mats if m in METALES][:1], " parts")) if x)
 
 
 PROMPT_HOJA = """La imagen es una hoja con {n} casillas numeradas. En cada casilla, a la IZQUIERDA el recorte de la foto original (puede estar tapado o borroso)
@@ -106,6 +109,18 @@ def copiar_asset(clave_dir: Path, destino: Path, nombre: str) -> dict:
 
 
 # ------------------------------------------------------------------ referencias
+def distancia_color(ref: Path, crudo: Path) -> float:
+    """Cuanto se aleja el color de la referencia del que tiene el objeto en la foto (cromaticidad y, menos, claridad)."""
+    v = []
+    for f in (ref, crudo):
+        a = np.asarray(Image.open(f).convert("RGB").resize((256, 256), Image.BOX)).astype(float) / 255
+        p = a[a.min(-1) < .93]
+        if len(p) < 50:
+            return 1.0
+        v.append(np.append((p.sum(0) / p.sum())[:2] * 3, .35 * p.mean()))
+    return float(np.linalg.norm(v[0] - v[1]))
+
+
 def recorte(img: Image.Image, o: dict, destino: Path, lado=1024, margen=.12, vecinos=()) -> Path:
     """Recorte cuadrado del objeto, con todo lo demas en blanco."""
     m = geo.cargar_mascara(o["mascara"])
@@ -169,6 +184,10 @@ def generar_referencias(ctx, tareas: list[dict], img: Image.Image, carpeta: Path
                     mejor = (p, len(prob), prob)
                 if not prob:
                     break
+            if ronda and mejor and t.get("ref") and not usuario and \
+                    (d1 := distancia_color(mejor[0], crudo)) > 1.1 * (d0 := distancia_color(Path(t["ref"]), crudo)) + .01:
+                ctx.log(f"    {t['asset']}: la version rehecha se aleja mas de la foto ({d1:.2f} > {d0:.2f}); me quedo con la primera")
+                continue
             t["ref"], t["ref_problemas"] = (str(mejor[0]), mejor[2]) if mejor else (str(crudo), ["FLUX no disponible: uso el recorte"])
             ctx.log(f"    referencia {t['asset']}: {t['ref_problemas'] or 'ok'}")
         if ronda or not ctx.cerebro.disponible:
