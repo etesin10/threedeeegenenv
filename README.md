@@ -57,9 +57,9 @@ ni cuentas. También sirve Claude Code o Codex: todos leen `AGENTS.md`. [docs/op
 | [code_review.md](docs/code_review.md) | Última revisión del código |
 | [HANDOFF.md](HANDOFF.md) | Estado del proyecto y siguientes pasos |
 
-## Licencias
-- **Código**: este repositorio todavía no declara licencia.
-- **Modelos**: cada uno tiene la suya. MoGe-2 figura como **no comercial** en la página de sus autores: lee [docs/modelos.md](docs/modelos.md#licencias) antes de
+## Licencia
+- **Código**: [MIT](LICENSE). Puedes usarlo, modificarlo y venderlo si conservas el aviso de autoría.
+- **Modelos y recursos de terceros**: la MIT no los cubre; cada uno tiene su licencia. MoGe-2 figura como **no comercial** en la página de sus autores: lee [docs/modelos.md](docs/modelos.md#licencias) antes de
   usar los resultados en algo comercial.
 - **Texturas y cielo**: [Poly Haven](https://polyhaven.com) (CC0).
 - Ideas de flujo (cámara igualada, maqueta gris, ruta por objeto, instancias, pausas) inspiradas en
