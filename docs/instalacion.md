@@ -71,7 +71,7 @@ El papel `modelador_codigo` apunta a `qwen/qwen3-coder-next` (48,5 GB). Si no te
 ```powershell
 .\Escena.cmd --escena rincon
 ```
-Son un sillón, una mesita, una lámpara, plantas y una estantería. @@TIEMPO@@
+Son un sillón, una mesita, una lámpara, plantas y una estantería. En el equipo de pruebas, desde cero, tardó 86 minutos: el sillón y la maceta llevaron 23 cada uno. La segunda vez es mucho más rápida, porque reutiliza los modelos.
 El resultado queda en `salida\rincon\`; mira primero `render_vs_referencia.png`.
 
 **8. Opcional**

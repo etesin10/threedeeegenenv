@@ -15,7 +15,7 @@ Ya no depende de Pipeline3D: lo que se usaba de allí está copiado y adaptado a
 | `ejemplo_texto`, solo texto y `--llm ninguno` | 31,7 min desde cero. Repetida desde `objetos`: 3,7 min, 5/10 por reglas |
 | Unreal 5.8 sin interfaz | Entran los 144 objetos del exterior y la arquitectura, en cm, con sol y cielo. El editor falla después, ya con todo colocado (ver abajo) |
 | `cocina_por_api`, enviada por la API con LM Studio | 31,2 min, 9/10 |
-@@RINCON@@
+| `rincon` (escena de ejemplo), en una copia recién clonada y sin biblioteca | 86,3 min, 6/10; sus dos fallos (maceta duplicada, mesa cuadrada) se corrigieron después |
 | Tests | 147 |
 
 **Sin probar:** otro equipo (NVIDIA, menos memoria, Linux), Ollama, los proveedores de pago (solo tests de la petición), las pausas en una escena real, más exteriores que

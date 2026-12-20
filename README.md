@@ -7,7 +7,7 @@ Todo se hace en tu PC y gratis: ComfyUI (SAM 3.1, MoGe-2, FLUX.2 Klein, TRELLIS.
 |---|---|
 | **Entra** | Una foto de un interior o un exterior, o un texto |
 | **Sale** | `escena.blend`, `.glb`, `.fbx`, cada objeto aparte con sus texturas, y un script que coloca todo en Unreal |
-| **Tarda** | De 7 a 35 minutos en el equipo de pruebas, según cuántos objetos nuevos haya que generar |
+| **Tarda** | De 7 a 90 minutos en el equipo de pruebas, según los objetos nuevos que haya que generar (de 4 a 23 minutos cada uno) |
 
 ## Qué necesitas
 - Windows 11 y una GPU con memoria suficiente. Probado solo en un Ryzen AI Max+ 395 (Radeon 8060S, 108 GB para la GPU).

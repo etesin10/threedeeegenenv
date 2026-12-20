@@ -11,6 +11,6 @@ Peticion del usuario: $ARGUMENTS
 3. Lanza la escena en una ventana aparte, una sola vez, con este comando exacto desde la carpeta del proyecto, y NO esperes a que acabe:
    `powershell -NoProfile -Command "Start-Process .\Escena.cmd -ArgumentList '--escena <nombre>'"`
 4. Termina aqui tu turno, sin comprobar nada ni usar mas herramientas: en segundos el flujo descarga tu modelo de LM Studio para usar la memoria. Responde en espanol que
-   la escena esta en marcha en otra ventana, que tarda de 7 a 35 minutos y que al acabar escriba `/ver_escena <nombre>`.
+   la escena esta en marcha en otra ventana, que tarda de 7 a 90 minutos y que al acabar escriba `/ver_escena <nombre>`.
 
 Si algo falla, ensena el error y para. No cierres ningun programa ni proceso.
