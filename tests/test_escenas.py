@@ -455,6 +455,29 @@ def test_planta_y_su_maceta_son_un_solo_objeto(tmp_path):
     assert len(D._con_maceta([planta, otra])) == 2     # dos plantas juntas siguen siendo dos
 
 
+def test_planta_alta_se_apoya_en_el_suelo_y_los_libros_van_con_la_estanteria(tmp_path):
+    import disposicion as D
+    import numpy as np
+    from PIL import Image
+    m = np.zeros((200, 100), bool)
+    m[10:120, 10:90], m[120:190, 48:52] = True, True               # copa enorme y apenas un hilo de tronco y maceta
+    Q = np.zeros((200, 100, 3))
+    Q[..., 2] = np.linspace(2.0, 0.0, 200)[:, None]
+    assert D._altura_base(m, {"Q": Q}) < .2 < .45 < np.percentile(Q[m][:, 2], 2) + .2
+    m[120:] = False
+    assert D._altura_base(m, {"Q": Q}) > .7                        # en una repisa sigue en la repisa
+    def det(q, plantilla, x0, y0, x1, y1):
+        z = np.zeros((100, 100), np.uint8)
+        z[y0:y1, x0:x1] = 255
+        if q == "bookshelf":
+            z[8:22, 55:95] = 0                                     # donde estan los libros, la foto no ensena mueble
+        Image.fromarray(z).save(tmp_path / f"{q}{x0}.png")
+        return {"etiqueta": q, "puntuacion": .9, "mascara": str(tmp_path / f"{q}{x0}.png"), "bbox": [x0, y0, x1, y1]}
+    objs = [{"id": q, "consulta": q, "ruta": "trellis", "plantilla": t, "max": 9} for q, t in (("bookshelf", "estanteria"), ("books", None))]
+    dets = [det("bookshelf", "", 50, 0, 100, 100), det("books", "", 60, 10, 80, 20), det("books", "", 5, 50, 20, 60)]
+    assert [(d["etiqueta"], d["bbox"][0]) for d in D._repartir(dets, objs)] == [("bookshelf", 50), ("books", 5)]
+
+
 def test_recorte_con_contexto_borra_a_los_vecinos(tmp_path):
     import objetos
     import numpy as np

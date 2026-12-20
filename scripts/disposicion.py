@@ -102,6 +102,10 @@ def _repartir(dets: list[dict], objetos: list[dict], estricto: bool = False) -> 
             repetido = (m & otros).sum() > .35 * m.sum()
         if not repetido and sum(e["obj"] is d["obj"] for e in libres) < d["obj"]["max"]:
             libres.append(d)
+    # la estanteria ya lleva sus libros; su mascara es solo el mueble, con un hueco donde estan ellos
+    baldas = [ndimage.binary_fill_holes(masc[e["mascara"]]) for e in libres if e["obj"].get("plantilla") == "estanteria"]
+    libres = [d for d in libres if not re.search(r"\b(books?|libros?)\b", d["etiqueta"], re.I) or d["obj"].get("plantilla") == "estanteria"
+              or not any((masc[d["mascara"]] & x).sum() > .7 * masc[d["mascara"]].sum() for x in baldas)]
     if estricto:                                       # una estanteria o una mesita tambien parecen un armario
         def pisa(d):
             m = geo.cargar_mascara(d["mascara"])
@@ -220,6 +224,14 @@ def _con_maceta(dets: list[dict]) -> list[dict]:
     return res
 
 
+def _altura_base(m, c) -> float:
+    """Altura de la parte mas baja que se ve. En una planta la copa tiene casi todos los puntos y esconde a la maceta."""
+    ys = np.where(m.any(1))[0]
+    z = c["Q"][..., 2][m & (np.arange(m.shape[0])[:, None] >= ys.max() - .06 * (ys.max() - ys.min() + 1))]
+    z = z[np.isfinite(z)]
+    return float(np.median(z)) if len(z) else 0.0
+
+
 def _libre(d, m, c) -> dict | None:
     """Caja de un objeto que no esta contra una pared. La foto solo ensena la cara cercana: el resto sale del catalogo."""
     caja = geo.caja_objeto(c["Q"], m)
@@ -243,7 +255,7 @@ def _libre(d, m, c) -> dict | None:
                 r.update(pos=[*cen, 0.0], giro=0.0, medidas=[di, di, r["medidas"][2]], params={"redonda": True})
             return r
     extra = {}
-    if o["tipo"] == "planta" and lo[2] > .45:      # en un alfeizar o una repisa, no en el suelo
+    if o["tipo"] == "planta" and lo[2] > .45 and _altura_base(m, c) > .35:      # en un alfeizar o una repisa, no en el suelo
         z0, alto = float(lo[2]), float(max(hi[2] - lo[2], .08))
         tip, extra = tip * min(1.0, alto / tip[2]), {"apoyo": "sobre"}
     if o["tipo"] == "planta":                      # cada planta tiene su copa: el ancho sale de la silueta

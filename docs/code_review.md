@@ -16,6 +16,8 @@ No la ha hecho una segunda persona.
 | Baja | `disposicion._libre` | Una mesa descrita como "Round…", con mayúscula, salía cuadrada | No distingue mayúsculas |
 | Media | `escena.py` | Con un LLM de 48 GB cargado, Python podía no arrancar por falta de RAM ("OpenBLAS error"), y ComfyUI conservaba memoria al acabar | Usa menos hilos y vacía ComfyUI antes de recargar el LLM |
 | Media | `AGENTS.md`, `.opencode/` | En una prueba con OpenCode, el modelo local cerró ComfyUI para liberar memoria | Regla expresa en `AGENTS.md`, y `.opencode/opencode.json` bloquea `taskkill` y `Stop-Process` |
+| Media | `disposicion._libre` | Una planta alta con la maceta medio tapada quedaba flotando | La altura se toma de su parte más baja |
+| Media | `disposicion._repartir` | Los libros de una estantería salían también como 22 objetos sueltos que atravesaban las baldas | La estantería ya trae los suyos |
 | Baja | `cerebro.GestorLMStudio` | Si LM Studio estaba vacío al empezar, dejaba su modelo ocupando memoria | Lo descarga al acabar |
 | Baja | `escena.procesar` | Al retomar una escena, el informe conservaba el error anterior | Se borra |
 | Baja | `escena` | Tres esperas de FLUX.2 no hacían caso a `config.yaml` | Usan `timeout_referencia_s` |
@@ -33,6 +35,7 @@ No la ha hecho una segunda persona.
 ## Pendiente, por decisión
 | Qué | Por qué se queda |
 |---|---|
+| La nota del revisor LLM es orientativa | Dio 8/10 a un render con la planta flotando. Mira siempre `render_vs_referencia.png` |
 | La validación del código del LLM es un filtro, no una caja de seguridad | Corre en un Blender aparte, sin ventana y con límite de tiempo, pero con tus permisos. No uses LLM de los que no te fíes |
 | La API no tiene clave | Es local. Cualquier programa de tu PC puede usarla; no la abras a la red |
 | `escena.py`, `exterior.py` y `montar_escena.py` son largos | Partirlos ahora cambiaría mucho código ya probado sin mejorar el resultado |
@@ -41,4 +44,4 @@ No la ha hecho una segunda persona.
 | Docstrings de las pruebas | El nombre de cada prueba ya dice qué comprueba |
 
 ## Pruebas
-`scripts\py.cmd -m pytest -q`: 147 pruebas en unos 20 segundos, sin GPU ni red.
+`scripts\py.cmd -m pytest -q`: 148 pruebas en unos 20 segundos, sin GPU ni red.
