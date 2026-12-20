@@ -12,6 +12,8 @@ No la ha hecho una segunda persona.
 | Media | `escena.procesar` | Ctrl+C dejaba ComfyUI trabajando y LM Studio sin su modelo | Corta su trabajo, restaura el modelo y guarda el punto para `--continuar` |
 | Media | `api.salud` | Decía que Blender estaba instalado aunque no se hubiera encontrado | Comprueba que el programa existe |
 | Media | `comfy_client` | Leía los resultados de una carpeta fija de ComfyUI | Los descarga por HTTP |
+| Media | `disposicion.construir` | Una planta y su maceta, si se detectaban aparte, salían como dos objetos apilados. Apareció al generar la escena de ejemplo | Se unen en uno |
+| Baja | `disposicion._libre` | Una mesa descrita como "Round…", con mayúscula, salía cuadrada | No distingue mayúsculas |
 | Baja | `cerebro.GestorLMStudio` | Si LM Studio estaba vacío al empezar, dejaba su modelo ocupando memoria | Lo descarga al acabar |
 | Baja | `escena.procesar` | Al retomar una escena, el informe conservaba el error anterior | Se borra |
 | Baja | `escena` | Tres esperas de FLUX.2 no hacían caso a `config.yaml` | Usan `timeout_referencia_s` |
@@ -37,4 +39,4 @@ No la ha hecho una segunda persona.
 | Docstrings de las pruebas | El nombre de cada prueba ya dice qué comprueba |
 
 ## Pruebas
-`scripts\py.cmd -m pytest -q`: 146 pruebas en unos 20 segundos, sin GPU ni red.
+`scripts\py.cmd -m pytest -q`: 147 pruebas en unos 20 segundos, sin GPU ni red.

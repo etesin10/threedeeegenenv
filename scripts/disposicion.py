@@ -6,8 +6,11 @@ Convencion: cada objeto se construye con la base centrada en el origen, ancho en
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 import numpy as np
+from PIL import Image
+from scipy import ndimage
 
 import geometria as geo
 from comun import slug
@@ -192,6 +195,31 @@ def _adosado(d, m, c) -> dict | None:
     return en_pared(k, a, b, z0, z1, fondo, pw)
 
 
+def _con_maceta(dets: list[dict]) -> list[dict]:
+    """Una planta y su maceta detectadas por separado son un solo objeto: si no, la planta acaba encima de otra maceta."""
+    res = list(dets)
+    plantas = [d for d in dets if d["obj"]["tipo"] == "planta"]
+    for b in plantas:
+        if not re.search(r"\b(pot|planter|maceta|tiesto)\b", f"{b['obj']['consulta']} {b['obj'].get('nombre', '')}", re.I):
+            continue
+        bx0, by0, bx1, by1 = b["bbox"]
+        for a in plantas:
+            ax0, ay0, ax1, ay1 = a["bbox"]
+            if (a["obj"] is b["obj"] or a not in res or by1 - by0 > .6 * (ay1 - ay0)
+                    or not ax0 < (bx0 + bx1) / 2 < ax1 or by0 < (ay0 + ay1) / 2):
+                continue
+            ma, mb = geo.cargar_mascara(a["mascara"]), geo.cargar_mascara(b["mascara"])
+            if not (ndimage.binary_dilation(ma, iterations=6) & mb).any():
+                continue
+            ruta, m = Path(a["mascara"]).with_name(Path(a["mascara"]).stem + "_maceta.png"), ma | mb
+            Image.fromarray((m * 255).astype(np.uint8)).save(ruta)
+            res[res.index(a)] = {**a, "mascara": str(ruta), "area": int(m.sum()),
+                                 "bbox": [min(ax0, bx0), min(ay0, by0), max(ax1, bx1), max(ay1, by1)]}
+            res.remove(b)
+            break
+    return res
+
+
 def _libre(d, m, c) -> dict | None:
     """Caja de un objeto que no esta contra una pared. La foto solo ensena la cara cercana: el resto sale del catalogo."""
     caja = geo.caja_objeto(c["Q"], m)
@@ -210,7 +238,7 @@ def _libre(d, m, c) -> dict | None:
             p = p[np.abs(p[:, 2] - b[np.argmax(h)]) < 0.05]
             cen, w, f, g = rect_minimo(p[:, :2])
             r = {"pos": [float(cen[0]), float(cen[1]), 0.0], "giro": g, "medidas": [w, f, float(np.median(p[:, 2]))]}
-            if re.search(r"\b(round|circular|redond[ao])\b", o.get("descripcion") or "") or _es_redonda(m, p[:, :2], c, r["medidas"][2]):
+            if re.search(r"\b(round|circular|redond[ao])\b", o.get("descripcion") or "", re.I) or _es_redonda(m, p[:, :2], c, r["medidas"][2]):
                 cen, di, _ = _circulo(m, c, r["medidas"][2])
                 r.update(pos=[*cen, 0.0], giro=0.0, medidas=[di, di, r["medidas"][2]], params={"redonda": True})
             return r
@@ -532,7 +560,7 @@ def construir(P: np.ndarray, f: float, dets: list[dict], cfg: dict, log=print) -
     c = dict(Q=Q, N=N, marco=marco, f=f, W=W, H=H, paredes=paredes)
     e = {"W": W, "H": H, "f": f, "marco": {"R": marco["R"].tolist(), "t": marco["t"].tolist()}, "paredes": paredes,
          "calidad_suelo": float(marco["calidad_suelo"]), "techo": cfg["vision"]["altura_techo_m"], "objetos": [], "ventanas": []}
-    for d in dets:
+    for d in _con_maceta(dets):
         o = d["obj"]
         if o["ruta"] == "superficie" or o["plantilla"] == "armario":
             continue

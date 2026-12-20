@@ -437,6 +437,24 @@ def test_vocabulario_resuelve_nombres_que_compiten(tmp_path):
     assert sorted((x["etiqueta"], x["puntuacion"]) for x in r) == [("chair", .46), ("chair", .95), ("stove", .79)]
 
 
+def test_planta_y_su_maceta_son_un_solo_objeto(tmp_path):
+    import disposicion as D
+    import numpy as np
+    from PIL import Image
+    def det(n, consulta, x0, y0, x1, y1):
+        m = np.zeros((100, 100), np.uint8)
+        m[y0:y1, x0:x1] = 255
+        Image.fromarray(m).save(tmp_path / f"{n}.png")
+        return {"etiqueta": consulta, "puntuacion": .9, "mascara": str(tmp_path / f"{n}.png"), "bbox": [x0, y0, x1, y1],
+                "area": int((m > 0).sum()), "obj": {"tipo": "planta", "consulta": consulta, "nombre": n}}
+    planta, maceta = det("planta", "potted plant", 30, 10, 60, 70), det("maceta", "flower pot", 38, 70, 52, 90)
+    lejos, otra = det("maceta2", "flower pot", 80, 70, 95, 90), det("ficus", "potted plant", 38, 70, 52, 90)
+    r = D._con_maceta([planta, maceta, lejos])
+    assert [x["etiqueta"] for x in r] == ["potted plant", "flower pot"]
+    assert r[0]["bbox"] == [30, 10, 60, 90] and r[0]["area"] == 30 * 60 + 14 * 20 and r[1] is lejos
+    assert len(D._con_maceta([planta, otra])) == 2     # dos plantas juntas siguen siendo dos
+
+
 def test_recorte_con_contexto_borra_a_los_vecinos(tmp_path):
     import objetos
     import numpy as np

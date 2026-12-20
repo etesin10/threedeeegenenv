@@ -16,7 +16,7 @@ Ya no depende de Pipeline3D: lo que se usaba de allí está copiado y adaptado a
 | Unreal 5.8 sin interfaz | Entran los 144 objetos del exterior y la arquitectura, en cm, con sol y cielo. El editor falla después, ya con todo colocado (ver abajo) |
 | `cocina_por_api`, enviada por la API con LM Studio | 31,2 min, 9/10 |
 @@RINCON@@
-| Tests | 146 |
+| Tests | 147 |
 
 **Sin probar:** otro equipo (NVIDIA, menos memoria, Linux), Ollama, los proveedores de pago (solo tests de la petición), las pausas en una escena real, más exteriores que
 el del edificio de madera, un exterior a partir de texto, y ver las escenas en el editor de Unreal con gráficos.
