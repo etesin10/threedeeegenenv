@@ -10,8 +10,7 @@ Peticion del usuario: $ARGUMENTS
    Si es una descripcion, guardala en `descripcion.txt`. Si la peticion esta vacia, pregunta que quiere y para.
 3. Lanza la escena en una ventana aparte, una sola vez, con este comando exacto desde la carpeta del proyecto, y NO esperes a que acabe:
    `powershell -NoProfile -Command "Start-Process .\Escena.cmd -ArgumentList '--escena <nombre>'"`
-4. Comprueba, una sola vez y a los 15 segundos, que existe `logs/escena_<nombre>_*.log`. Si no, di que no ha arrancado.
-5. Termina aqui tu turno, sin consultar el avance: el flujo descarga tu modelo de LM Studio para usar la memoria. Responde en espanol que
+4. Termina aqui tu turno, sin comprobar nada ni usar mas herramientas: en segundos el flujo descarga tu modelo de LM Studio para usar la memoria. Responde en espanol que
    la escena esta en marcha en otra ventana, que tarda de 7 a 35 minutos y que al acabar escriba `/ver_escena <nombre>`.
 
 Si algo falla, ensena el error y para. No cierres ningun programa ni proceso.

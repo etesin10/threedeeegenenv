@@ -35,6 +35,12 @@ También puedes pedirlo con tus palabras: *"rehaz la cocina desde la etapa ensam
 - El modelo de OpenCode y los que usa el flujo son independientes: los segundos se eligen en `config.yaml`.
 - Con un modelo que no ve imágenes, `/ver_escena` resume el informe, pero no juzga el render: ábrelo tú.
 
-@@PRUEBA@@
+## Qué se ha probado
+El 2026-12-19, con OpenCode 2.0.11 y `qwen/qwen3-coder-next` en LM Studio, sin Claude: con las instrucciones de `/generar_escena`, el modelo lanzó la
+escena en su ventana y el flujo siguió solo. Se probó por línea de comandos (`opencode run`), que no entiende la barra `/`; el comando escrito
+dentro de la aplicación no se ha probado. `/ver_escena` tampoco.
+
+Un modelo local se equivoca más que uno grande. En una prueba anterior, sin esas instrucciones, cerró ComfyUI para liberar memoria; por eso
+`.opencode/opencode.json` le prohíbe ahora cerrar procesos. Si algo se tuerce, `Escena.cmd` hace lo mismo sin agente.
 
 Los comandos están en `.opencode/commands/`. Sin agente haces lo mismo con `Escena.cmd`.
