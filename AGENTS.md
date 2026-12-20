@@ -5,20 +5,20 @@ Responde al usuario en español.
 
 ## Cómo ejecutarlo (no reimplementes el flujo: usa el script)
 ```
-.venv\Scripts\python.exe -u scripts\escena.py --escena cocina_retro                  # una escena
-.venv\Scripts\python.exe -u scripts\escena.py                                        # todo lo pendiente en 01_entrada
-.venv\Scripts\python.exe -u scripts\escena.py --escena X --llm ninguno               # sin LLM
-.venv\Scripts\python.exe -u scripts\escena.py --escena X --revision pausas           # para en maqueta, objetos y revisar
-.venv\Scripts\python.exe -u scripts\escena.py --escena X --continuar                 # tras una pausa o un corte
-.venv\Scripts\python.exe -u scripts\escena.py --escena X --desde ensamblar           # rehacer desde una etapa
-.venv\Scripts\python.exe -m pytest -q                                                # tests (segundos, sin GPU)
+.venv/Scripts/python.exe -u scripts/escena.py --escena cocina_retro                  # una escena
+.venv/Scripts/python.exe -u scripts/escena.py                                        # todo lo pendiente en 01_entrada
+.venv/Scripts/python.exe -u scripts/escena.py --escena X --llm ninguno               # sin LLM
+.venv/Scripts/python.exe -u scripts/escena.py --escena X --revision pausas           # para en maqueta, objetos y revisar
+.venv/Scripts/python.exe -u scripts/escena.py --escena X --continuar                 # tras una pausa o un corte
+.venv/Scripts/python.exe -u scripts/escena.py --escena X --desde ensamblar           # rehacer desde una etapa
+.venv/Scripts/python.exe -m pytest -q                                                # tests (segundos, sin GPU)
 ```
 Tarda decenas de minutos: ejecútalo en segundo plano y mira `logs/escena_<nombre>_<fecha>.log`.
 Códigos de salida: 0 bien, 1 alguna escena falló, 2 no existe la escena, 3 ya hay otra en marcha.
-Si falla por el entorno: `.venv\Scripts\python.exe scripts\comprobar_equipo.py` dice qué falta. Guías en `docs/` (índice en `README.md`).
+Si falla por el entorno: `.venv/Scripts/python.exe scripts/comprobar_equipo.py` dice qué falta. Guías en `docs/` (índice en `README.md`).
 
 **Si tu modelo corre en LM Studio** (OpenCode con modelo local): el flujo lo descarga mientras trabaja. Lanza la escena en otra ventana
-(`Start-Process -FilePath .\Escena.cmd -ArgumentList '--escena X'`), termina tu turno y no consultes el avance hasta que el usuario lo pida.
+(`powershell -NoProfile -Command "Start-Process .\Escena.cmd -ArgumentList '--escena X'"`), termina tu turno y no consultes el avance hasta que el usuario lo pida.
 
 `--blender auto|mcp|headless`: con `auto` (por defecto) la escena se arma en el Blender abierto del usuario si el addon MCP responde en
 127.0.0.1:9876 y no hay trabajo suyo; si no, sin interfaz. No lo hagas tú con herramientas MCP: lo hace el script. El MCP queda para
@@ -49,6 +49,9 @@ preparar → analizar → medir → maqueta → objetos → materiales → ensam
 Roles: `analista_vision`, `modelador_codigo`, `revisor`. Un fallo del LLM nunca detiene el flujo.
 
 ## Reglas
+- **No cierres procesos ni programas que no hayas abierto tú** (ComfyUI, LM Studio, Blender, python): pueden ser del usuario. Si falta memoria o
+  algo no responde, dilo y para; no lo arregles a la fuerza.
+- Si el script falla dos veces con el mismo error, no sigas probando: enseña el error al usuario.
 - Nunca escribas claves en archivos: solo variables de entorno (`clave_env`).
 - **No uses proveedores de pago** (openai, claude, openrouter, gemini) salvo que el usuario lo pida.
 - No pongas rutas de un equipo concreto en el código ni en `config.yaml`: van en `config.local.yaml`, que git ignora.

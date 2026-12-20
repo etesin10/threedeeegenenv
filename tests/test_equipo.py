@@ -194,7 +194,7 @@ def test_ctrl_c_deja_el_pc_como_estaba(monkeypatch, tmp_path):
     import api_procesos
     hecho = []
     c = NS(informe={"historial": [], "tiempos_s": {}, "error": "viejo"}, tmp=tmp_path, salida=tmp_path, log=lambda *_: None, blender=NS(resumen={}),
-           comfy=NS(url="u"), cerebro=NS(llamadas=[], lm=NS(restaurar=lambda m: hecho.append("lm"))))
+           comfy=NS(url="u", free_memory=lambda: hecho.append("libre")), cerebro=NS(llamadas=[], lm=NS(restaurar=lambda m: hecho.append("lm"))))
 
     def corta(*a):
         raise KeyboardInterrupt
@@ -204,4 +204,4 @@ def test_ctrl_c_deja_el_pc_como_estaba(monkeypatch, tmp_path):
     with pytest.raises(KeyboardInterrupt):
         escena.procesar({"llm": {"proveedor": "ninguno"}}, "x", "nunca")
     i = comun.leer_json(tmp_path / "informe.json")
-    assert hecho == ["comfy", "lm"] and i["estado"] == "interrumpido" and "error" not in i
+    assert hecho == ["comfy", "libre", "lm"] and i["estado"] == "interrumpido" and "error" not in i

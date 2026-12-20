@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import copy
 import datetime as dt
+import os
 import re
 import shutil
 import sys
@@ -22,9 +23,11 @@ import traceback
 from pathlib import Path
 from typing import TypedDict
 
-import numpy as np
-from langgraph.graph import END, START, StateGraph
-from PIL import Image
+# Con un LLM grande residente queda poca RAM: un hilo por nucleo hace fallar a numpy al importarse ("OpenBLAS error")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "4")
+import numpy as np  # noqa: E402
+from langgraph.graph import END, START, StateGraph  # noqa: E402
+from PIL import Image  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import analisis  # noqa: E402
@@ -979,6 +982,7 @@ def procesar(cfg: dict, nombre: str, revision: str, desde: str | None = None, co
     c.informe["blender"] = c.blender.resumen
     c.informe["llamadas_llm"] = c.cerebro.llamadas
     guardar_json(c.salida / "informe.json", c.informe)
+    c.comfy.free_memory()                              # antes de volver a cargar el LLM: no caben los dos
     c.cerebro.lm.restaurar(cfg["llm"].get("modelo_residente"))
     if corte:
         raise corte
