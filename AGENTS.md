@@ -4,6 +4,8 @@ Convierte **una foto (o un texto) de un escenario** en una **escena 3D con objet
 Responde al usuario en español.
 
 ## Cómo ejecutarlo (no reimplementes el flujo: usa el script)
+Para una escena nueva, **primero** crea `01_entrada/<nombre>/` y copia ahí la foto como `referencia.jpg` (o `.png`), o escribe `descripcion.txt`.
+Sin esa carpeta el script termina al momento. Tras lanzarlo, comprueba que existe `logs/escena_<nombre>_*.log` antes de decir que está en marcha.
 ```
 .venv/Scripts/python.exe -u scripts/escena.py --escena cocina_retro                  # una escena
 .venv/Scripts/python.exe -u scripts/escena.py                                        # todo lo pendiente en 01_entrada
