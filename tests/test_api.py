@@ -46,14 +46,14 @@ def photo(fmt="PNG", side=80):
 
 @pytest.fixture
 def e(tmp_path):
-    (tmp_path / "falso.py").write_text(FAKE_PIPELINE, encoding="utf-8")
+    (tmp_path / "fake.py").write_text(FAKE_PIPELINE, encoding="utf-8")
     (tmp_path / "output").mkdir()
 
     class E:
         root = tmp_path
 
         def job_queue(self):
-            return api_queue.JobQueue(tmp_path / "api", [sys.executable, "-u", str(tmp_path / "falso.py")], .05,
+            return api_queue.JobQueue(tmp_path / "api", [sys.executable, "-u", str(tmp_path / "fake.py")], .05,
                                  tmp_path / "input", tmp_path / "output", tmp_path / "run.lock",
                                  [sys.executable, "-c", "open('clean.txt', 'a').write('x')".replace("clean.txt", (tmp_path / "clean.txt").as_posix())])
 
@@ -124,7 +124,7 @@ def test_bad_photos_and_photo_with_text(e):
 def test_extension_comes_from_content(e):
     with e.client() as c:
         t = c.post("/scenes", files=[("photos", ("../../a.png", photo("JPEG"))), ("photos", ("b.png", photo()))], data={"llm": "none"}).json()
-        assert {p.name for p in (e.root / "input" / t["name"]).iterdir()} == {"reference.jpg", "vista_2.png"}
+        assert {p.name for p in (e.root / "input" / t["name"]).iterdir()} == {"reference.jpg", "view_2.png"}
 
 
 def test_does_not_overwrite_an_existing_scene(e):

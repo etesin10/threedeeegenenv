@@ -10,6 +10,7 @@ from pathlib import Path
 import yaml
 
 from common import read_json, slug
+import legacy_names
 
 CATALOG: dict = yaml.safe_load((Path(__file__).parent / "catalog.yaml").read_text(encoding="utf-8"))
 ARCHITECTURE = ("floor", "wall", "window")
@@ -125,9 +126,11 @@ def vocabulary() -> list[dict]:
 
 def analyze(brain, images: list[Path], folder: Path, log, text_only: bool = False) -> dict:
     """Scene inventory: list of object kinds to look for, where it comes from (`source`) and whether the place is interior or exterior."""
-    p = folder / "notes.txt"
-    notes = p.read_text(encoding="utf-8", errors="ignore").strip() if p.exists() else ""
-    manual = read_json(folder / "objects.json")
+    p = next((folder / n for n in ("notes.txt", "notas.txt") if (folder / n).exists()), None)   # notas.txt: Spanish version
+    notes = p.read_text(encoding="utf-8", errors="ignore").strip() if p else ""
+    manual = read_json(folder / "objects.json") or read_json(folder / "objetos.json")
+    if manual:                                                # old Spanish keys (nombre, consulta...) still work
+        manual = [legacy_names.upgrade_config(o) for o in manual] if isinstance(manual, list) else legacy_names.upgrade_config(manual)
     r = None
     if manual:
         log("  objects: manual list (objects.json)")

@@ -1,7 +1,7 @@
 @echo off
-REM Doble clic: revisa si este equipo tiene lo necesario (Blender, ComfyUI, modelos, LLM) y dice que falta. No cambia nada.
-title Escenas3D - comprobar equipo
+REM Double click: checks whether this PC has what is needed (Blender, ComfyUI, models, LLM) and says what is missing. It changes nothing.
+title Escenas3D - check setup
 cd /d "%~dp0"
-call scripts\py.cmd scripts\comprobar_equipo.py %*
+call scripts\py.cmd scripts\check_setup.py %*
 echo.
 pause

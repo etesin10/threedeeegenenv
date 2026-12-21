@@ -482,13 +482,13 @@ def test_crop_with_context_erases_the_neighbours(tmp_path):
     import objects
     import numpy as np
     from PIL import Image
-    for n, (a, b) in {"yo": (20, 50), "neighbour": (60, 80)}.items():
+    for n, (a, b) in {"me": (20, 50), "neighbour": (60, 80)}.items():
         m = np.zeros((100, 100), np.uint8)
         m[20:80, a:b] = 255
         Image.fromarray(m).save(tmp_path / f"{n}.png")
     img = Image.new("RGB", (100, 100), (10, 120, 10))
     img.paste((250, 0, 0), (60, 20, 80, 80))
-    o = {"kind": "vase", "mask": str(tmp_path / "yo.png"), "bbox": [20, 20, 80, 80]}
+    o = {"kind": "vase", "mask": str(tmp_path / "me.png"), "bbox": [20, 20, 80, 80]}
     f = objects.crop(img, o, tmp_path / "r.png", margin=0, neighbours=[str(tmp_path / "neighbour.png")])
     r = np.asarray(Image.open(f))
     assert r[512, 200, 1] < 130 and np.allclose(r[512, 900], (10, 120, 10), atol=3)

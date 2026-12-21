@@ -275,7 +275,7 @@ def create_app(job_queue: JobQueue | None = None, cfg: dict | None = None) -> Fa
         save = {}
         for k, f in enumerate(photos):
             b, ext = read_photo(f)
-            save[("reference" if k == 0 else f"vista_{k + 1}") + ext] = b
+            save[("reference" if k == 0 else f"view_{k + 1}") + ext] = b
         if text:
             save["description.txt"] = text.encode("utf-8")
         if notes:

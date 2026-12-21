@@ -1,66 +1,70 @@
 # Escenas3D
 
-De **una foto (o una descripción)** de un lugar a una **escena 3D con objetos separados**, a escala real y lista para Blender y Unreal.
-Todo se hace en tu PC y gratis: ComfyUI (SAM 3.1, MoGe-2, FLUX.2 Klein, TRELLIS.2), Blender y, si quieres, un LLM local.
+From **one photo (or a description)** of a place to a **3D scene with separate objects**, at real scale and ready for Blender and Unreal.
+Everything runs on your PC and for free: ComfyUI (SAM 3.1, MoGe-2, FLUX.2 Klein, TRELLIS.2), Blender and, if you want, a local LLM.
 
 | | |
 |---|---|
-| **Entra** | Una foto de un interior o un exterior, o un texto |
-| **Sale** | `escena.blend`, `.glb`, `.fbx`, cada objeto aparte con sus texturas, y un script que coloca todo en Unreal |
-| **Tarda** | De 7 a 90 minutos en el equipo de pruebas, según los objetos nuevos que haya que generar (de 4 a 23 minutos cada uno) |
+| **In** | A photo of an interior or an exterior, or a text |
+| **Out** | `scene.blend`, `.glb`, `.fbx`, every object on its own with its textures, and a script that places everything in Unreal |
+| **Time** | 7 to 90 minutes on the test PC, depending on how many new objects have to be generated (4 to 23 minutes each) |
 
-## Qué necesitas
-- Windows 11 y una GPU con memoria suficiente. Probado solo en un Ryzen AI Max+ 395 (Radeon 8060S, 108 GB para la GPU).
-- Python 3.12, Git, [ComfyUI](https://docs.comfy.org/installation/system_requirements) y [Blender 5.2](https://www.blender.org/download/).
-- Unos 24 GB de modelos, que se descargan con un doble clic.
-- Opcional: [LM Studio](https://lmstudio.ai) (reconoce mejor los objetos), Unreal 5 y [OpenCode](https://opencode.ai).
+## What you need
+- Windows 11 and a GPU with enough memory. Tested only on a Ryzen AI Max+ 395 (Radeon 8060S, 108 GB for the GPU).
+- Python 3.12, Git, [ComfyUI](https://docs.comfy.org/installation/system_requirements) and [Blender 5.2](https://www.blender.org/download/).
+- About 24 GB of models, downloaded with a double click.
+- Optional: [LM Studio](https://lmstudio.ai) (recognizes objects better), Unreal 5 and [OpenCode](https://opencode.ai).
 
-## Instalación
-Guía paso a paso para un equipo nuevo, con memoria recomendada y problemas frecuentes: **[docs/instalacion.md](docs/instalacion.md)**. En corto:
+## Installation
+Step-by-step guide for a new PC, with recommended memory and common problems: **[docs/installation.md](docs/installation.md)**. In short:
 
 1. `git clone https://github.com/etesin10/threedeeegenenv.git`
-2. Abre ComfyUI y haz doble clic en **`Descargar-Modelos.cmd`**.
-3. Doble clic en **`Comprobar.cmd`**: dice qué falta y cómo arreglarlo.
+2. Open ComfyUI and double-click **`Download-Models.cmd`**.
+3. Double-click **`Check.cmd`**: it says what is missing and how to fix it.
 
-## Uso
-**Con doble clic**
-1. Crea `01_entrada\mi_escena\` y deja dentro `referencia.png` (o un `descripcion.txt`).
-2. Doble clic en **`Escena.cmd`**.
-3. Recoge el resultado en `salida\mi_escena\`. `render_vs_referencia.png` lo compara con tu foto.
+## Usage
+**With a double click**
+1. Create `01_input\my_scene\` and put `reference.png` (or a `description.txt`) inside.
+2. Double-click **`Scene.cmd`**.
+3. Pick up the result in `output\my_scene\`. `render_vs_reference.png` compares it with your photo.
 
-Para estrenarlo hay una escena lista: copia `ejemplos\rincon` dentro de `01_entrada`.
+To try it out there is a ready scene: copy `examples\reading_nook` into `01_input`.
 
-**Por línea de comandos**
+**From the command line**
 ```powershell
-.\Escena.cmd --escena mi_escena --llm ninguno
+.\Scene.cmd --scene my_scene --llm none
 ```
-`--llm ninguno` funciona sin LLM; `--revision pausas` para a que revises; `--continuar` sigue tras una pausa o un corte.
-Todas las opciones: [docs/configuracion.md](docs/configuracion.md#opciones-de-escenacmd).
+`--llm none` works without an LLM; `--review-mode pauses` stops so you can check; `--resume` continues after a pause or a cut.
+All options: [docs/configuration.md](docs/configuration.md#scenecmd-options).
 
-**Desde otros programas**: `Iniciar-API.cmd` abre una API local en http://127.0.0.1:8765/docs, y `Detener-API.cmd` la apaga. [docs/api.md](docs/api.md)
+**From other programs**: `Start-API.cmd` opens a local API at http://127.0.0.1:8765/docs, and `Stop-API.cmd` shuts it down. [docs/api.md](docs/api.md)
 
-**Con un agente**: abre esta carpeta en OpenCode y escribe `/generar_escena` con la ruta de la foto o la descripción. Vale un modelo local, sin Claude
-ni cuentas. También sirve Claude Code o Codex: todos leen `AGENTS.md`. [docs/opencode.md](docs/opencode.md)
+**With an agent**: open this folder in OpenCode and type `/generate_scene` with the path of the photo or the description. A local model is enough, no Claude
+or accounts needed. Claude Code or Codex work too: they all read `AGENTS.md`. [docs/opencode.md](docs/opencode.md)
 
-**En Unreal**: *Tools > Execute Python Script* y elige `salida\mi_escena\importar_en_unreal.py`.
+**In Unreal**: *Tools > Execute Python Script* and choose `output\my_scene\import_into_unreal.py`.
 
-## Documentación
-| Guía | Para qué |
+**Coming from the Spanish version?** Your old `config.local.yaml` and command-line options still work. To bring old scenes and
+library models over, see [docs/migration.md](docs/migration.md).
+
+## Documentation
+| Guide | What for |
 |---|---|
-| [instalacion.md](docs/instalacion.md) | Ponerlo en marcha en otro equipo |
-| [configuracion.md](docs/configuracion.md) | Dónde está cada ajuste, variables de entorno y opciones |
-| [modelos.md](docs/modelos.md) | Qué modelos usa, de dónde salen, cuánto ocupan y su licencia |
-| [escenas.md](docs/escenas.md) | Uso detallado, tiempos medidos y limitaciones |
-| [arquitectura.md](docs/arquitectura.md) | Cómo está hecho y qué hace cada archivo |
-| [api.md](docs/api.md) | API local |
-| [opencode.md](docs/opencode.md) | Usarlo solo con OpenCode y un modelo local |
-| [code_review.md](docs/code_review.md) | Última revisión del código |
-| [HANDOFF.md](HANDOFF.md) | Estado del proyecto y siguientes pasos |
+| [installation.md](docs/installation.md) | Getting it running on another PC |
+| [configuration.md](docs/configuration.md) | Where each setting is, environment variables and options |
+| [models.md](docs/models.md) | Which models it uses, where they come from, their size and licence |
+| [scenes.md](docs/scenes.md) | Detailed usage, measured times and limitations |
+| [architecture.md](docs/architecture.md) | How it is built and what each file does |
+| [api.md](docs/api.md) | Local API |
+| [opencode.md](docs/opencode.md) | Using it only with OpenCode and a local model |
+| [migration.md](docs/migration.md) | Moving from the Spanish version (old names, old scenes) |
+| [code_review.md](docs/code_review.md) | Latest code review |
+| [HANDOFF.md](HANDOFF.md) | Project status and next steps |
 
-## Licencia
-- **Código**: [MIT](LICENSE). Puedes usarlo, modificarlo y venderlo si conservas el aviso de autoría.
-- **Modelos y recursos de terceros**: la MIT no los cubre; cada uno tiene su licencia. MoGe-2 figura como **no comercial** en la página de sus autores: lee [docs/modelos.md](docs/modelos.md#licencias) antes de
-  usar los resultados en algo comercial.
-- **Texturas y cielo**: [Poly Haven](https://polyhaven.com) (CC0).
-- Ideas de flujo (cámara igualada, maqueta gris, ruta por objeto, instancias, pausas) inspiradas en
-  [sensei-environment-workflow](https://github.com/UnrealSensei/sensei-environment-workflow) (MIT); no se copió código ni texto.
+## Licence
+- **Code**: [MIT](LICENSE). You can use, modify and sell it as long as you keep the copyright notice.
+- **Third-party models and assets**: the MIT licence does not cover them; each one has its own licence. MoGe-2 is listed as **non-commercial** on its authors' page: read [docs/models.md](docs/models.md#licences) before
+  using the results in anything commercial.
+- **Textures and sky**: [Poly Haven](https://polyhaven.com) (CC0).
+- Flow ideas (matched camera, grey blockout, route per object, instances, pauses) inspired by
+  [sensei-environment-workflow](https://github.com/UnrealSensei/sensei-environment-workflow) (MIT); no code or text was copied.

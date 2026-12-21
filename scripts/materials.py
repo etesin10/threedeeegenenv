@@ -179,7 +179,7 @@ class Library:
     def texture(self, pid: str) -> dict | None:
         """Poly Haven base/rough/normal maps, from the cache or downloaded. None if there is no network or quota."""
         d = self.dir / pid
-        idx = read_json(d / "indice.json")
+        idx = read_json(d / "index.json")
         if idx and all((d / f).exists() for f in idx["maps"].values()):
             return {k: str(d / f) for k, f in idx["maps"].items()}
         if self.offline:
@@ -205,7 +205,7 @@ class Library:
                 maps[role_] = f"ph_{role_}.jpg"
             if "base" not in maps:
                 return None
-            save_json(d / "indice.json", {"id": pid, "license": "CC0", "origin": f"https://polyhaven.com/a/{pid}", "maps": maps})
+            save_json(d / "index.json", {"id": pid, "license": "CC0", "origin": f"https://polyhaven.com/a/{pid}", "maps": maps})
             self.log(f"  materials: {pid} (Poly Haven, CC0)")
             return {k: str(d / f) for k, f in maps.items()}
         except Exception as e:
@@ -229,7 +229,7 @@ class Library:
                 raise ValueError("corrupt download")
             f.parent.mkdir(exist_ok=True)
             f.write_bytes(r.content)
-            save_json(f.parent / "indice.json", {"id": pid, "license": "CC0", "origin": f"https://polyhaven.com/a/{pid}", "maps": {"sky": f.name}})
+            save_json(f.parent / "index.json", {"id": pid, "license": "CC0", "origin": f"https://polyhaven.com/a/{pid}", "maps": {"sky": f.name}})
             self.log(f"  materials: sky {pid} (Poly Haven, CC0)")
             return str(f)
         except Exception as e:

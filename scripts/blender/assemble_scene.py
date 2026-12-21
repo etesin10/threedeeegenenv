@@ -381,7 +381,7 @@ else:
     c2.rotation_euler = (center - p).to_track_quat("-Z", "Y").to_euler()
     S.camera = c2
     S.cycles.samples = R["control_samples"] * 2
-    S.render.filepath = str(DST / "render_vista2.png")
+    S.render.filepath = str(DST / "render_view2.png")
     bpy.ops.render.render(write_still=True)
     S.camera = cam
     util.export([o for o in S.objects if o.type == "MESH"], DST / "scene.glb", DST / "scene.fbx")

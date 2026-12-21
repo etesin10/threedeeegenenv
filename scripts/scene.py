@@ -125,10 +125,10 @@ class Ctx:
 def prepare(c: Ctx) -> dict:
     """Gathers the input. With text only, FLUX.2 generates the reference image."""
     imgs = sorted(p for p in c.entry.glob("*") if p.suffix.lower() in IMG_EXT)
-    imgs.sort(key=lambda p: not p.stem.lower().startswith("reference"))
+    imgs.sort(key=lambda p: not p.stem.lower().startswith(("reference", "referencia")))   # referencia: Spanish version
     origin = "image"
     if not imgs:
-        texts = [p for p in sorted(c.entry.glob("*.txt")) if p.name != "notes.txt"] or list(c.entry.glob("notes.txt"))
+        texts = [p for p in sorted(c.entry.glob("*.txt")) if p.name not in ("notes.txt", "notas.txt")] or [*c.entry.glob("notes.txt"), *c.entry.glob("notas.txt")]
         if not texts:
             raise SystemExit(f"{c.entry} has no images or text")
         import workflows
@@ -221,7 +221,7 @@ def measure(c: Ctx) -> dict:
     c.use_comfy()
     if an.get("exterior"):
         return _measure_exterior(c, an)
-    for f in [c.tmp / "wood_photo.json", *c.tmp.glob("vista*.png")]:
+    for f in [c.tmp / "wood_photo.json", *c.tmp.glob("view*.png")]:
         f.unlink(missing_ok=True)
     masks_ = c.tmp / "masks"
     if masks_.exists():
@@ -254,7 +254,7 @@ def measure(c: Ctx) -> dict:
                     if d["obj"]["kind"] != "wall":
                         m &= ~geo.load_mask(d["mask"])
             if m.sum() > 200:
-                Image.fromarray((m * 255).astype(np.uint8)).save(c.tmp / f"sup_{t}.png")
+                Image.fromarray((m * 255).astype(np.uint8)).save(c.tmp / f"surface_{t}.png")
                 col[t] = mt.mask_color(img, m)
     e["colors"] = col
     e["descriptions"] = {o["kind"]: o["description"] for o in an["objects"] if o["kind"]}
@@ -359,7 +359,7 @@ def objects(c: Ctx, only: set[str] | None = None) -> dict:
             t["desc"] = ob.brief(o["query"], o["description"])
         if o.get("category") == "car":                  # a single silver model per car kind; the color is applied later
             t["prompt"] = PROMPT_CAR.format(kind={"car_suv": "compact SUV", "car_pickup": "crew cab pickup truck"}.get(a, "four-door sedan car"))
-        usr = next((p for p in (c.entry / "objects").glob("*") if p.suffix.lower() in IMG_EXT and slug(p.stem) in (a, slug(o["kind"]))), None)
+        usr = next((p for p in [*(c.entry / "objects").glob("*"), *(c.entry / "objetos").glob("*")] if p.suffix.lower() in IMG_EXT and slug(p.stem) in (a, slug(o["kind"]))), None)
         if usr:
             t["ref_user"] = str(usr)
         if o["route"] == "code" and c.brain.available and not usr:
@@ -628,18 +628,18 @@ def _of_family(c, fam, color, d):
 def _window_view(c: Ctx, img, v, i: int, dst: Path) -> dict:
     """FLUX completes what is outside from what is seen through the glass. If it fails, the blurred light area."""
     base = _exterior(img, v, dst)
-    f = c.tmp / f"vista{i}.png"
+    f = c.tmp / f"view{i}.png"
     try:
         if not f.exists():
             import workflows
             x0, y0, x1, y1 = v["bbox"]
-            raw = c.tmp / f"vista{i}_patch.png"
+            raw = c.tmp / f"view{i}_patch.png"
             Image.fromarray(img).crop((x0, y0, x1, y1)).resize((768, int(768 * np.clip((y1 - y0) / max(x1 - x0, 1), .5, 2)) // 16 * 16), Image.LANCZOS).save(raw)
             c.use_comfy()
             out = c.comfy.run(workflows.flux_reference(c.cfg, "Photo of only the outdoor scenery that is visible through this window, same place, same season, same light and "
                                                        "colors, trees and garden slightly out of focus, natural contrast, correctly exposed, the camera is outside: no window, "
                                                        "no frame, no glass, no curtains, no indoor objects, no people.",
-                                                       c.cfg["agent"]["seed"], f"escenas3d/{c.name}_vista{i}", c.comfy.upload_image(raw)), c.cfg["comfyui"]["reference_timeout_s"])
+                                                       c.cfg["agent"]["seed"], f"escenas3d/{c.name}_view{i}", c.comfy.upload_image(raw)), c.cfg["comfyui"]["reference_timeout_s"])
             g = c.comfy.collect(out, (".png",))
             if not g:
                 raise RuntimeError("FLUX returned no image")

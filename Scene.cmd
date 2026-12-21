@@ -1,8 +1,8 @@
 @echo off
-REM Doble clic: procesa todas las carpetas pendientes de 01_entrada.
-REM Opciones:  Escena.cmd --escena cocina_retro --llm ninguno --revision pausas
+REM Double click: processes every pending folder in 01_input.
+REM Options:  Scene.cmd --scene retro_kitchen --llm none --review-mode pauses
 title Escenas3D
 cd /d "%~dp0"
-call scripts\py.cmd -u scripts\escena.py %*
+call scripts\py.cmd -u scripts\scene.py %*
 echo.
 pause

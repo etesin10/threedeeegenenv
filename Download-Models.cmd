@@ -1,8 +1,8 @@
 @echo off
-REM Doble clic: descarga a ComfyUI los modelos que falten (unos 24 GB). Si se corta, sigue donde iba.
-REM Solo mirar:  Descargar-Modelos.cmd --comprobar      Otra carpeta:  Descargar-Modelos.cmd --carpeta D:/ComfyUI/models
-title Escenas3D - descargar modelos
+REM Double click: downloads into ComfyUI the models that are missing (about 24 GB). If it is cut, it resumes where it was.
+REM Only look:  Download-Models.cmd --check      Another folder:  Download-Models.cmd --folder D:/ComfyUI/models
+title Escenas3D - download models
 cd /d "%~dp0"
-call scripts\py.cmd scripts\descargar_modelos.py %*
+call scripts\py.cmd scripts\download_models.py %*
 echo.
 pause
