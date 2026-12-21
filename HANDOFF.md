@@ -17,7 +17,7 @@ The scene names below are the folder names of the test scenes, which were made w
 | Headless Unreal 5.8 | The 144 objects of the exterior and the architecture get in, in cm, with sun and sky. The editor fails afterwards, with everything already placed (see below) |
 | `cocina_por_api`, sent through the API with LM Studio | 31.2 min, 9/10 |
 | `rincon` (sample scene, now `reading_nook`), in a freshly cloned copy without library | 86.3 min, 6/10. Its faults (duplicated pot, floating plant, square table, extra books) were fixed and checked on the render |
-| `kitchen_english`, English version, same photo as `cocina_por_api`, through the API | KITCHEN_RESULT |
+| `kitchen_english`, English version, same photo as `cocina_por_api`, through the API | 50.6 min (objects took longer: 4 new TRELLIS models, a vase redone once, and the review regenerated the rooster and the vase), 8/10. Same look as the Spanish one; it found 3 of the 4 chairs. It showed a renamed floor-mask file, fixed and checked by redoing it from `materials` |
 | Tests | 148 |
 
 **Not tested:** another PC (NVIDIA, less memory, Linux), Ollama, the paid providers (only tests of the request), pauses in a real scene, exteriors other than

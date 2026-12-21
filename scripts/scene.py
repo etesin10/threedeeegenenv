@@ -602,7 +602,7 @@ def _cladding(c: Ctx, img, m, e, y, s, d: Path, name: str) -> dict:
         return {"color": s["color"], "tex": {"base": str(f)}, "rough": .85, "origin": "photo + FLUX",
                 "scale_m": max(side, 3) * .45}                # FLUX draws the planks wider than they are
     except Exception as ex:
-        c.log(f"    {name}: {type(ex).__name__}: {str(ex)[:150]}; uso {base.get('origin', 'plain color')}")
+        c.log(f"    {name}: {type(ex).__name__}: {str(ex)[:150]}; using {base.get('origin', 'plain color')}")
         return base
 
 
@@ -718,7 +718,7 @@ def _wood_from_photo(c: Ctx, e: dict, img) -> None:
             save_json(f, {"base": str(c.tmp / "wood_photo.png"), "scale_m": max(side, .35)})
             c.log("  materials: wood grain taken from the photo")
         except Exception as ex:
-            c.log(f"    wood: {type(ex).__name__}: {str(ex)[:150]}; uso Poly Haven")
+            c.log(f"    wood: {type(ex).__name__}: {str(ex)[:150]}; using Poly Haven")
             return
     c.bib.own["wood"] = read_json(f)
 
@@ -730,7 +730,7 @@ def _floor(c: Ctx, e, img, desc, color, d: Path) -> dict:
         return c.bib.family("wood_floor" if fam == "wood" else fam, color, d)
     base = c.bib.family(fam, color, d)
     try:
-        m = geo.load_mask(c.tmp / "floor_patch.png")
+        m = geo.load_mask(c.tmp / "surface_floor.png")
         P = np.load(c.tmp / "points.npz")["points"]
         Q = geo.to_room(P, {k: np.array(v) for k, v in e["frame"].items()})
         best = _floor_patch(Q, m)
@@ -750,7 +750,7 @@ def _floor(c: Ctx, e, img, desc, color, d: Path) -> dict:
         mt.tint(tex, color, final)
         return {**base, "color": color, "tex": {"base": str(final)}, "scale_m": side * (1 - .18), "rough": .55, "origin": "photo + FLUX"}
     except Exception as ex:
-        c.log(f"    floor: {type(ex).__name__}: {str(ex)[:150]}; uso {base.get('origin', 'plain color')}")
+        c.log(f"    floor: {type(ex).__name__}: {str(ex)[:150]}; using {base.get('origin', 'plain color')}")
         return base
 
 
