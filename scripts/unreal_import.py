@@ -1,0 +1,77 @@
+"""Imports an Escenas3D scene into Unreal (5.x, "Python Editor Script Plugin" enabled).
+
+In the editor:  Tools > Execute Python Script... and choose this file in the scene folder (next to layout.json).
+It imports each SM_*.glb once into /Game/Scenes/<name>, places the instances in the open level and creates the camera.
+The objects go in the Outliner folder "Scenes/<name>"; running it again replaces them.
+"""
+import json
+import os
+
+import unreal
+
+ROOT = os.environ.get("SCENE3D_DIR") or os.path.dirname(os.path.abspath(__file__))
+with open(os.path.join(ROOT, "layout.json"), encoding="utf-8") as fh:
+    L = json.load(fh)
+TARGET = f"/Game/Scenes/{L['name']}"
+FOLDER = f"Scenes/{L['name']}"
+actors = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
+
+
+def import_(file, asset):
+    """Imports a file into the project and returns its mesh, or None."""
+    folder = f"{TARGET}/{asset}"
+    t = unreal.AssetImportTask()
+    t.filename, t.destination_path = os.path.join(ROOT, file), folder
+    t.automated = t.replace_existing = t.save = True
+    unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks([t])
+    for p in unreal.EditorAssetLibrary.list_assets(folder, recursive=True):
+        a = unreal.EditorAssetLibrary.load_asset(p)
+        if isinstance(a, unreal.StaticMesh):
+            return a
+    unreal.log_warning(f"Escenas3D: {file} left no mesh")
+    return None
+
+
+def rot(r):
+    """layout.json rotation -> Unreal Rotator."""
+    return unreal.Rotator(roll=r["roll"], pitch=r["pitch"], yaw=r["yaw"])
+
+
+for a in actors.get_all_level_actors():
+    if str(a.get_folder_path()) == FOLDER:
+        actors.destroy_actor(a)
+
+meshes = {}
+with unreal.ScopedSlowTask(len(L["objects"]), "Escenas3D") as bar:
+    bar.make_dialog(False)
+    for o in L["objects"]:
+        bar.enter_progress_frame(1, o["name"])
+        if o["asset"] not in meshes:
+            meshes[o["asset"]] = import_(o["glb"], o["asset"]) if o.get("glb") else None
+        if not meshes[o["asset"]]:
+            continue
+        ac = actors.spawn_actor_from_object(meshes[o["asset"]], unreal.Vector(*o["position"]), rot(o["rotation"]))
+        if not ac:
+            unreal.log_error("Escenas3D: there is no open level to place objects in. Open or create a level and repeat.")
+            break
+        e = o["scale"] if isinstance(o["scale"], list) else [o["scale"]] * 3
+        ac.set_actor_scale3d(unreal.Vector(*e))
+        ac.set_actor_label(o["name"])
+        ac.set_folder_path(FOLDER)
+for i, l in enumerate(L.get("lights", [])):
+    category = {"sun": unreal.DirectionalLight, "lamp": unreal.PointLight}[l["kind"]]
+    ac = actors.spawn_actor_from_class(category, unreal.Vector(*l.get("position", [0, 0, 0])), rot(l["rotation"]) if "rotation" in l else unreal.Rotator())
+    ac.light_component.set_light_color(unreal.LinearColor(*l["color"], 1))
+    ac.light_component.set_intensity(l["intensity"])
+    ac.set_actor_label(f"luz_{l['kind']}_{i}")
+    ac.set_folder_path(FOLDER)
+if L.get("exterior"):
+    for category in (unreal.SkyAtmosphere, unreal.SkyLight):
+        ac = actors.spawn_actor_from_class(category, unreal.Vector(0, 0, 0))
+        ac.set_folder_path(FOLDER)
+c = L["camera"]
+cam = actors.spawn_actor_from_class(unreal.CameraActor, unreal.Vector(*c["position"]), rot(c["rotation"]))
+cam.camera_component.set_field_of_view(c["fov_horizontal"])
+cam.set_actor_label(f"cam_{L['name']}")
+cam.set_folder_path(FOLDER)
+unreal.log(f"Escenas3D: {len(L['objects'])} objects placed in {FOLDER}")

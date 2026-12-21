@@ -1,7 +1,7 @@
-"""API local de Escenas3D:  Iniciar-API.cmd   (o  .venv\\Scripts\\python.exe scripts\\api.py --puerto 8765)
+"""Local API of Escenas3D:  Start-API.cmd   (or  .venv\\Scripts\\python.exe scripts\\api.py --port 8765)
 
-Una capa por fuera del pipeline: recibe la foto o el texto, lo deja en 01_entrada, encola y llama a scripts/escena.py.
-Solo escucha en 127.0.0.1. Contrato interactivo en http://127.0.0.1:8765/docs
+A layer outside the pipeline: it receives the photo or the text, leaves it in 01_input, queues it and calls scripts/scene.py.
+It only listens on 127.0.0.1. Interactive contract at http://127.0.0.1:8765/docs
 """
 from __future__ import annotations
 
@@ -28,266 +28,267 @@ from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from api_cola import ETAPAS, Cola  # noqa: E402
-from api_procesos import al_cerrar_ventana  # noqa: E402
-from comun import Turno, cargar_config, slug  # noqa: E402
+from api_queue import STAGES, JobQueue  # noqa: E402
+from api_processes import on_window_close  # noqa: E402
+from common import RunLock, load_config, slug  # noqa: E402
+import legacy_names  # noqa: E402
 
-MAX_FOTOS, MAX_MB, MAX_PX = 8, 30, 60_000_000
-FORMATOS = {"PNG": ".png", "JPEG": ".jpg", "WEBP": ".webp"}
-RESERVADOS = re.compile(r"(con|prn|aux|nul|com\d|lpt\d)", re.I)   # nombres que Windows no admite
-CON_ARCHIVOS = ("terminado", "pausado", "error", "interrumpido")   # si no termino, los que haya
-LOCALES = ("127.0.0.1", "localhost")
+MAX_PHOTOS, MAX_MB, MAX_PX = 8, 30, 60_000_000
+FORMATS = {"PNG": ".png", "JPEG": ".jpg", "WEBP": ".webp"}
+RESERVED = re.compile(r"(con|prn|aux|nul|com\d|lpt\d)", re.I)   # names Windows does not allow
+WITH_FILES = ("done", "paused", "error", "interrupted")   # if it did not finish, whatever there is
+LOCAL_HOSTS = ("127.0.0.1", "localhost")
 
 
-# ------------------------------------------------------------------ contrato
-class Estado(str, Enum):
-    """Situacion de un trabajo. De `pausado` se sale con /continuar; de `interrumpido` y `error`, con /reintentar."""
-    en_cola = "en_cola"
-    ejecutando = "ejecutando"
-    pausado = "pausado"
-    terminado = "terminado"
+# ------------------------------------------------------------------ contract
+class State(str, Enum):
+    """State of a job. `paused` is left with /resume; `interrupted` and `error`, with /retry."""
+    queued = "queued"
+    running = "running"
+    paused = "paused"
+    done = "done"
     error = "error"
-    cancelado = "cancelado"
-    interrumpido = "interrumpido"
+    cancelled = "cancelled"
+    interrupted = "interrupted"
 
 
 class Revision(str, Enum):
-    """`pausas` detiene la escena en maqueta, objetos y revisar hasta que se pida seguir."""
-    nunca = "nunca"
-    pausas = "pausas"
+    """`pauses` stops the scene at blockout, objects and review until asked to go on."""
+    never = "never"
+    pauses = "pauses"
 
 
-class ModoBlender(str, Enum):
-    """Donde se monta la escena: la ventana abierta con el addon MCP o Blender sin interfaz."""
+class BlenderMode(str, Enum):
+    """Where the scene is assembled: the open window with the MCP addon, or Blender without interface."""
     auto = "auto"
     mcp = "mcp"
     headless = "headless"
 
 
-class Opciones(BaseModel):
-    """Como se ejecuta el trabajo, ya validado."""
+class Options(BaseModel):
+    """How the job runs, already validated."""
     llm: str
-    revision: Revision = Revision.nunca
-    blender: ModoBlender = ModoBlender.auto
+    review_mode: Revision = Revision.never
+    blender: BlenderMode = BlenderMode.auto
 
 
-class Trabajo(BaseModel):
-    """Ficha de un trabajo: la respuesta de casi todos los endpoints."""
+class Job(BaseModel):
+    """Job card: the answer of almost every endpoint."""
     id: str
-    nombre: str = Field(description="Carpeta en 01_entrada y en salida")
-    estado: Estado
-    opciones: Opciones
-    posicion: int | None = Field(None, description="Puesto en la cola; 1 es el siguiente")
-    etapa: str | None = Field(None, description="Etapa en marcha: " + ", ".join(ETAPAS))
-    etapas_hechas: dict[str, float] = Field({}, description="Segundos de cada etapa acabada")
-    motivo: str | None = Field(None, description="Por que espera, o en que etapa se paro")
-    avisos: bool = Field(False, description="Termino, pero algun objeto no se pudo generar")
-    puntuacion: float | None = Field(None, description="Nota de la revision automatica, de 0 a 10")
+    name: str = Field(description="Folder in 01_input and in output")
+    status: State
+    options: Options
+    position: int | None = Field(None, description="Place in the queue; 1 is next")
+    stage: str | None = Field(None, description="Stage running: " + ", ".join(STAGES))
+    stages_done: dict[str, float] = Field({}, description="Seconds of each finished stage")
+    reason: str | None = Field(None, description="Why it waits, or at which stage it stopped")
+    warnings: bool = Field(False, description="Finished, but some object could not be generated")
+    score: float | None = Field(None, description="Score of the automatic review, from 0 to 10")
     error: str | None = None
-    creado: dt.datetime
-    inicio: dt.datetime | None = None
-    fin: dt.datetime | None = None
-    segundos: float | None = Field(None, description="Tiempo en marcha (o total, si acabo)")
-    enlaces: dict[str, str]
+    created: dt.datetime
+    started: dt.datetime | None = None
+    finished: dt.datetime | None = None
+    seconds: float | None = Field(None, description="Time running (or total, if it finished)")
+    links: dict[str, str]
 
 
-class Archivo(BaseModel):
-    """Un archivo del resultado y la direccion para descargarlo."""
-    ruta: str
+class FileInfo(BaseModel):
+    """A result file and the address to download it."""
+    route: str
     bytes: int
     url: str
 
 
-class Resultado(BaseModel):
-    """Todo lo que entrega una escena."""
+class Result(BaseModel):
+    """Everything a scene delivers."""
     id: str
-    nombre: str
-    estado: Estado
-    carpeta: str = Field(description="Ruta en este PC, por si prefieres abrirla sin descargar")
-    archivos: list[Archivo]
+    name: str
+    status: State
+    folder: str = Field(description="Path on this PC, in case you prefer to open it without downloading")
+    files: list[FileInfo]
 
 
-class Salud(BaseModel):
-    """Que servicios responden ahora mismo en este PC."""
-    ok: bool = Field(description="Hay lo imprescindible para empezar una escena")
-    comfyui: bool = Field(description="Si es falso no pasa nada: el pipeline lo arranca")
-    lmstudio: bool = Field(description="Hace falta para llm=lmstudio")
-    blender: bool = Field(description="Blender esta instalado")
-    blender_abierto: bool = Field(description="El addon MCP responde: la escena se montara en esa ventana")
-    ocupado: bool = Field(description="Hay una escena en marcha, por la API o fuera de ella")
-    en_cola: int
-    disco_libre_gb: float
+class Health(BaseModel):
+    """Which services answer right now on this PC."""
+    ok: bool = Field(description="The essentials to start a scene are there")
+    comfyui: bool = Field(description="If false nothing happens: the pipeline starts it")
+    lmstudio: bool = Field(description="Needed for llm=lmstudio")
+    blender: bool = Field(description="Blender is installed")
+    blender_open: bool = Field(description="The MCP addon answers: the scene will be assembled in that window")
+    busy: bool = Field(description="A scene is running, through the API or outside it")
+    queued: int
+    disk_free_gb: float
 
 
-class Mensaje(BaseModel):
-    """Cuerpo de los errores, y de las respuestas que solo confirman."""
+class Message(BaseModel):
+    """Body of errors, and of answers that only confirm."""
     detail: str
 
 
-def _errores(**x) -> dict:
-    """Documenta los codigos de error de un endpoint en Swagger: _errores(e404="No existe")."""
-    return {int(k[1:]): {"model": Mensaje, "description": v} for k, v in x.items()}
+def _errors(**x) -> dict:
+    """Documents the error codes of an endpoint in Swagger: _errors(e404="Does not exist")."""
+    return {int(k[1:]): {"model": Message, "description": v} for k, v in x.items()}
 
 
-# ------------------------------------------------------------------ ayudas
-def _hora(t: float | None) -> dt.datetime | None:
-    """Segundos de reloj -> fecha con zona horaria."""
+# ------------------------------------------------------------------ helpers
+def _hour(t: float | None) -> dt.datetime | None:
+    """Clock seconds -> date with time zone."""
     return dt.datetime.fromtimestamp(t).astimezone() if t else None
 
 
-def _responde(host: str, puerto: int) -> bool:
-    """Hay algo escuchando en ese puerto."""
+def _answers(host: str, port: int) -> bool:
+    """Something is listening on that port."""
     try:
-        with socket.create_connection((host, puerto), .5):
+        with socket.create_connection((host, port), .5):
             return True
     except OSError:
         return False
 
 
 def _http(url: str) -> bool:
-    """La direccion contesta bien en menos de 2 segundos."""
+    """The address answers fine in under 2 seconds."""
     try:
         return requests.get(url, timeout=2).ok
     except requests.RequestException:
         return False
 
 
-def leer_foto(f: UploadFile) -> tuple[bytes, str]:
-    """Contenido y extension segun lo que es de verdad, no segun su nombre."""
+def read_photo(f: UploadFile) -> tuple[bytes, str]:
+    """Content and extension according to what it really is, not its name."""
     b = f.file.read(MAX_MB * 2 ** 20 + 1)
     if len(b) > MAX_MB * 2 ** 20:
-        raise HTTPException(413, f"{f.filename}: pasa de {MAX_MB} MB")
+        raise HTTPException(413, f"{f.filename}: goes over {MAX_MB} MB")
     try:
-        im = Image.open(io.BytesIO(b), formats=list(FORMATOS))
+        im = Image.open(io.BytesIO(b), formats=list(FORMATS))
         if im.width * im.height > MAX_PX:
-            raise HTTPException(413, f"{f.filename}: pasa de {MAX_PX // 10 ** 6} megapixeles")
+            raise HTTPException(413, f"{f.filename}: goes over {MAX_PX // 10 ** 6} megapixels")
         if min(im.size) < 64:
-            raise HTTPException(422, f"{f.filename}: es demasiado pequena")
+            raise HTTPException(422, f"{f.filename}: is too small")
         im.load()
-        return b, FORMATOS[im.format]
+        return b, FORMATS[im.format]
     except HTTPException:
         raise
     except Exception:
-        raise HTTPException(422, f"{f.filename}: no es una imagen PNG, JPG o WEBP valida") from None
+        raise HTTPException(422, f"{f.filename}: is not a valid PNG, JPG or WEBP image") from None
 
 
-def validar_llm(llm: str | None, permitir_pago: bool, cfg: dict) -> str:
-    """Proveedor que se usara. Rechaza los que no existen, los de pago sin permiso expreso y los que no tienen su clave."""
-    provs = cfg["llm"]["proveedores"]
-    llm = (llm or cfg["llm"]["proveedor"]).strip().lower()
-    if llm == "ninguno":
+def validate_llm(llm: str | None, allow_paid: bool, cfg: dict) -> str:
+    """Provider to use. Rejects those that do not exist, paid ones without explicit permission and those missing their key."""
+    provs = cfg["llm"]["providers"]
+    llm = (llm or cfg["llm"]["provider"]).strip().lower()
+    if llm == "none":
         return llm
     if llm not in provs:
-        raise HTTPException(422, f"llm '{llm}' no existe. Opciones: ninguno, {', '.join(provs)}")
-    clave = provs[llm].get("clave_env")
-    if clave and not permitir_pago:
-        raise HTTPException(422, f"'{llm}' es de pago. Si lo quieres, envia permitir_pago=true")
-    if clave and not os.environ.get(clave):
-        raise HTTPException(422, f"'{llm}' necesita la variable de entorno {clave} antes de arrancar la API")
+        raise HTTPException(422, f"llm '{llm}' does not exist. Options: none, {', '.join(provs)}")
+    key = provs[llm].get("key_env")
+    if key and not allow_paid:
+        raise HTTPException(422, f"'{llm}' is paid. If you want it, send allow_paid=true")
+    if key and not os.environ.get(key):
+        raise HTTPException(422, f"'{llm}' needs the environment variable {key} before starting the API")
     return llm
 
 
-def archivos_de(salida: Path) -> dict[str, Path]:
-    """Lo que se entrega: la raiz de la escena y objetos/. El estado interno (trabajo/) y las copias de Blender, no."""
-    if not salida.is_dir():
+def files_of(output: Path) -> dict[str, Path]:
+    """What is delivered: the scene root and objects/. The internal state (work/) and Blender backup copies, no."""
+    if not output.is_dir():
         return {}
-    r = [p for p in salida.iterdir() if p.is_file()] + [p for p in (salida / "objetos").rglob("*") if p.is_file() and "original" not in p.parts]
-    return {p.relative_to(salida).as_posix(): p for p in sorted(r) if not p.suffix.lower().startswith(".blend1")}
+    r = [p for p in output.iterdir() if p.is_file()] + [p for p in (output / "objects").rglob("*") if p.is_file() and "original" not in p.parts]
+    return {p.relative_to(output).as_posix(): p for p in sorted(r) if not p.suffix.lower().startswith(".blend1")}
 
 
-# ------------------------------------------------------------------ servicio
-def crear_app(cola: Cola | None = None, cfg: dict | None = None) -> FastAPI:
-    """Construye la aplicacion FastAPI. `cola` y `cfg` se pueden pasar hechos, que es lo que hacen los tests."""
-    cola, cfg = cola or Cola(), cfg or cargar_config()
+# ------------------------------------------------------------------ service
+def create_app(job_queue: JobQueue | None = None, cfg: dict | None = None) -> FastAPI:
+    """Builds the FastAPI application. `job_queue` and `cfg` can be passed ready-made, which is what the tests do."""
+    job_queue, cfg = job_queue or JobQueue(), cfg or load_config()
 
     @asynccontextmanager
-    async def vida(_):
-        unico = Turno(cola.dir / "servidor.lock")       # dos servidores lanzarian la misma cola dos veces
-        if not unico.tomar():
-            raise RuntimeError("ya hay otra API de Escenas3D en marcha")
-        cola.arrancar()
+    async def life(_):
+        unique = RunLock(job_queue.dir / "server.lock")       # two servers would run the same queue twice
+        if not unique.take():
+            raise RuntimeError("another Escenas3D API is already running")
+        job_queue.start()
         try:
             yield
         finally:
-            cola.parar()
-            unico.soltar()
+            job_queue.stop_()
+            unique.release()
 
-    app = FastAPI(title="Escenas3D", version="1.0", lifespan=vida,
-                  description="Una foto o un texto de un lugar -> escena 3D con objetos separados, para Blender y Unreal. "
-                              "Los trabajos van de uno en uno y tardan de 7 a 35 minutos: envia, guarda el id y consulta.")
+    app = FastAPI(title="Escenas3D", version="1.0", lifespan=life,
+                  description="A photo or a text of a place -> 3D scene with separate objects, for Blender and Unreal. "
+                              "Jobs run one at a time and take 7 to 90 minutes: submit, keep the id and poll.")
 
     @app.middleware("http")
-    async def solo_local(req: Request, sigue):
-        """Una pagina web abierta en el navegador no puede mandar trabajos a este PC."""
+    async def local_only(req: Request, continues):
+        """A web page open in the browser cannot send jobs to this PC."""
         o = req.headers.get("origin")
-        if o and urlsplit(o).hostname not in LOCALES:
-            return JSONResponse({"detail": "origen no permitido"}, 403)
-        return await sigue(req)
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=[*LOCALES])
+        if o and urlsplit(o).hostname not in LOCAL_HOSTS:
+            return JSONResponse({"detail": "origin not allowed"}, 403)
+        return await continues(req)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=[*LOCAL_HOSTS])
 
-    def buscar(id: str) -> dict:
-        """El trabajo con ese id, o error 404."""
-        t = cola.ver(id)
+    def find(id: str) -> dict:
+        """The job with that id, or error 404."""
+        t = job_queue.ver(id)
         if not t:
-            raise HTTPException(404, f"no existe el trabajo '{id}'")
+            raise HTTPException(404, f"there is no job '{id}'")
         return t
 
-    def ficha(t: dict) -> Trabajo:
-        """Fila de la base de datos + informe del pipeline -> respuesta publica."""
-        i = cola.informe(t) if t["estado"] != "en_cola" else {}
-        u = f"/escenas/{t['id']}"
-        enlaces = {"estado": u, "registro": f"{u}/registro"}
-        if t["estado"] in CON_ARCHIVOS:
-            enlaces["resultado"] = f"{u}/resultado"
-        if t["estado"] == "pausado":
-            enlaces["continuar"] = f"{u}/continuar"
-        if t["estado"] in ("interrumpido", "error"):
-            enlaces["reintentar"] = f"{u}/reintentar"
-        fin = t["fin"] or dt.datetime.now().timestamp()
-        return Trabajo(id=t["id"], nombre=t["nombre"], estado=t["estado"], opciones=t["opciones"], motivo=t["motivo"], error=t["error"],
-                       posicion=cola.posicion(t) if t["estado"] == "en_cola" else None,
-                       etapa=cola.etapa(t) if t["estado"] == "ejecutando" else None,
-                       etapas_hechas=i.get("tiempos_s") or {}, avisos=i.get("estado") == "con_avisos",
-                       puntuacion=i.get("puntuacion") if t["estado"] == "terminado" else None,
-                       creado=_hora(t["creado"]), inicio=_hora(t["inicio"]), fin=_hora(t["fin"]),
-                       segundos=round(fin - t["inicio"], 1) if t["inicio"] else None, enlaces=enlaces)
+    def card(t: dict) -> Job:
+        """Database row + pipeline report -> public answer."""
+        i = job_queue.report(t) if t["status"] != "queued" else {}
+        u = f"/scenes/{t['id']}"
+        links = {"status": u, "run_log": f"{u}/log"}
+        if t["status"] in WITH_FILES:
+            links["result"] = f"{u}/result"
+        if t["status"] == "paused":
+            links["resume"] = f"{u}/resume"
+        if t["status"] in ("interrupted", "error"):
+            links["retry"] = f"{u}/retry"
+        end = t["finished"] or dt.datetime.now().timestamp()
+        return Job(id=t["id"], name=t["name"], status=t["status"], options=t["options"], reason=t["reason"], error=t["error"],
+                       position=job_queue.position(t) if t["status"] == "queued" else None,
+                       stage=job_queue.stage(t) if t["status"] == "running" else None,
+                       stages_done=i.get("times_s") or {}, warnings=i.get("status") == "with_warnings",
+                       score=i.get("score") if t["status"] == "done" else None,
+                       created=_hour(t["created"]), started=_hour(t["started"]), finished=_hour(t["finished"]),
+                       seconds=round(end - t["started"], 1) if t["started"] else None, links=links)
 
-    @app.post("/escenas", status_code=202, response_model=Trabajo, tags=["escenas"], summary="Enviar una foto o un texto",
-              responses=_errores(e409="El nombre ya esta en uso", e413="Foto demasiado grande", e422="El contrato no se cumple"))
-    def crear(
-        fotos: Annotated[list[UploadFile] | None, File(description=f"De 1 a {MAX_FOTOS} fotos del mismo lugar (PNG, JPG, WEBP). Manda la primera")] = None,
-        texto: Annotated[str | None, Form(max_length=4000, description="Descripcion del lugar, en vez de fotos")] = None,
-        nombre: Annotated[str | None, Form(max_length=60, description="Opcional. Se pasa a minusculas, sin acentos ni espacios")] = None,
-        notas: Annotated[str | None, Form(max_length=4000, description="Opcional. Indicaciones de estilo o escala para el LLM")] = None,
-        llm: Annotated[str | None, Form(description="lmstudio, ninguno u otro proveedor de config.yaml. Por defecto, el de config.yaml")] = None,
-        permitir_pago: Annotated[bool, Form(description="Obligatorio para los proveedores de pago")] = False,
-        revision: Annotated[Revision, Form(description="pausas: se detiene en maqueta, objetos y revisar hasta que llames a /continuar")] = Revision.nunca,
-        blender: Annotated[ModoBlender, Form(description="auto: en tu Blender abierto si se puede; headless: siempre sin ventana")] = ModoBlender.auto,
+    @app.post("/scenes", status_code=202, response_model=Job, tags=["scenes"], summary="Submit a photo or a text",
+              responses=_errors(e409="The name is already in use", e413="Photo too big", e422="The contract is not met"))
+    def create(
+        photos: Annotated[list[UploadFile] | None, File(description=f"From 1 to {MAX_PHOTOS} photos of the same place (PNG, JPG, WEBP). The first one rules")] = None,
+        text: Annotated[str | None, Form(max_length=4000, description="Description of the place, instead of photos")] = None,
+        name: Annotated[str | None, Form(max_length=60, description="Optional. Turned into lowercase, without accents or spaces")] = None,
+        notes: Annotated[str | None, Form(max_length=4000, description="Optional. Style or scale hints for the LLM")] = None,
+        llm: Annotated[str | None, Form(description="lmstudio, none or another provider in config.yaml. By default, the one in config.yaml")] = None,
+        allow_paid: Annotated[bool, Form(description="Required for paid providers")] = False,
+        review_mode: Annotated[Revision, Form(description="pauses: stops at blockout, objects and review until you call /resume")] = Revision.never,
+        blender: Annotated[BlenderMode, Form(description="auto: in your open Blender if possible; headless: always without a window")] = BlenderMode.auto,
     ):
-        """Guarda la entrada, la pone en la cola y responde enseguida con el id. La escena se genera despues."""
-        fotos, texto, notas = fotos or [], (texto or "").strip(), (notas or "").strip()
-        if bool(fotos) == bool(texto):
-            raise HTTPException(422, "envia fotos o texto: uno de los dos, y solo uno (para indicaciones junto a una foto usa 'notas')")
-        if len(fotos) > MAX_FOTOS:
-            raise HTTPException(422, f"como mucho {MAX_FOTOS} fotos")
-        op = Opciones(llm=validar_llm(llm, permitir_pago, cfg), revision=revision, blender=blender)
-        guardar = {}
-        for k, f in enumerate(fotos):
-            b, ext = leer_foto(f)
-            guardar[("referencia" if k == 0 else f"vista_{k + 1}") + ext] = b
-        if texto:
-            guardar["descripcion.txt"] = texto.encode("utf-8")
-        if notas:
-            guardar["notas.txt"] = notas.encode("utf-8")
-        if nombre and not re.search(r"[a-z0-9]", slug(nombre) if slug(nombre) != "objeto" else nombre, re.I):
-            raise HTTPException(422, "el nombre necesita alguna letra o numero")
-        base = slug(nombre) if nombre else f"escena_{dt.datetime.now():%Y%m%d_%H%M%S}"
-        if RESERVADOS.fullmatch(base):
-            raise HTTPException(422, f"Windows no admite el nombre '{base}'")
-        # crear la carpeta es lo que reserva el nombre: nunca se escribe sobre una escena que ya existe
-        for n in [base] if nombre else [base, *(f"{base}_{i}" for i in range(2, 100))]:
-            d = cola.entrada / n
-            if (cola.salida / n).exists():
+        """Saves the input, queues it and answers right away with the id. The scene is generated afterwards."""
+        photos, text, notes = photos or [], (text or "").strip(), (notes or "").strip()
+        if bool(photos) == bool(text):
+            raise HTTPException(422, "send photos or text: one of the two, and only one (for hints next to a photo use 'notes')")
+        if len(photos) > MAX_PHOTOS:
+            raise HTTPException(422, f"at most {MAX_PHOTOS} photos")
+        op = Options(llm=validate_llm(llm, allow_paid, cfg), review_mode=review_mode, blender=blender)
+        save = {}
+        for k, f in enumerate(photos):
+            b, ext = read_photo(f)
+            save[("reference" if k == 0 else f"vista_{k + 1}") + ext] = b
+        if text:
+            save["description.txt"] = text.encode("utf-8")
+        if notes:
+            save["notes.txt"] = notes.encode("utf-8")
+        if name and not re.search(r"[a-z0-9]", slug(name) if slug(name) != "object" else name, re.I):
+            raise HTTPException(422, "the name needs some letter or number")
+        base = slug(name) if name else f"scene_{dt.datetime.now():%Y%m%d_%H%M%S}"
+        if RESERVED.fullmatch(base):
+            raise HTTPException(422, f"Windows does not allow the name '{base}'")
+        # creating the folder is what reserves the name: an existing scene is never overwritten
+        for n in [base] if name else [base, *(f"{base}_{i}" for i in range(2, 100))]:
+            d = job_queue.entry / n
+            if (job_queue.output / n).exists():
                 continue
             try:
                 d.mkdir(parents=True)
@@ -295,157 +296,160 @@ def crear_app(cola: Cola | None = None, cfg: dict | None = None) -> FastAPI:
             except FileExistsError:
                 continue
         else:
-            raise HTTPException(409, f"ya existe una escena llamada '{base}'; elige otro nombre")
+            raise HTTPException(409, f"a scene named '{base}' already exists; choose another name")
         try:
-            for a, b in guardar.items():
+            for a, b in save.items():
                 (d / a).write_bytes(b)
-            t = cola.encolar(d.name, op.model_dump(mode="json"), list(guardar))
+            t = job_queue.enqueue(d.name, op.model_dump(mode="json"), list(save))
         except Exception:
-            shutil.rmtree(d, ignore_errors=True)        # la acabamos de crear nosotros
+            shutil.rmtree(d, ignore_errors=True)        # we just created it
             raise
-        return ficha(t)
+        return card(t)
 
-    @app.get("/escenas", response_model=list[Trabajo], tags=["escenas"], summary="Ultimos trabajos")
-    def lista(limite: int = 50):
-        """Del mas nuevo al mas antiguo."""
-        return [ficha(t) for t in cola.lista(max(1, min(limite, 500)))]
+    @app.get("/scenes", response_model=list[Job], tags=["scenes"], summary="Latest jobs")
+    def listing(limit: int = 50):
+        """From newest to oldest."""
+        return [card(t) for t in job_queue.listing(max(1, min(limit, 500)))]
 
-    @app.get("/escenas/{id}", response_model=Trabajo, tags=["escenas"], summary="Estado de un trabajo", responses=_errores(e404="No existe"))
-    def estado(id: str):
-        """Estado, etapa en marcha, tiempos y nota. Es lo que hay que consultar mientras se espera."""
-        return ficha(buscar(id))
+    @app.get("/scenes/{id}", response_model=Job, tags=["scenes"], summary="Status of a job", responses=_errors(e404="Does not exist"))
+    def status(id: str):
+        """Status, running stage, times and score. It is what to poll while waiting."""
+        return card(find(id))
 
-    @app.delete("/escenas/{id}", response_model=Trabajo, tags=["escenas"], summary="Cancelar un trabajo que sigue en cola",
-                responses=_errores(e404="No existe", e409="Ya empezo o ya acabo"))
-    def cancelar(id: str):
-        """Lo que ya esta en marcha no se cancela aqui: para cortarlo, /apagar."""
-        if not cola.cancelar(buscar(id)["id"]):
-            raise HTTPException(409, f"solo se cancela lo que esta en cola; este trabajo esta '{buscar(id)['estado']}'")
-        return ficha(buscar(id))
+    @app.delete("/scenes/{id}", response_model=Job, tags=["scenes"], summary="Cancel a job that is still queued",
+                responses=_errors(e404="Does not exist", e409="It already started or finished"))
+    def cancel(id: str):
+        """What is already running is not cancelled here: to cut it, /shutdown."""
+        if not job_queue.cancel(find(id)["id"]):
+            raise HTTPException(409, f"only queued jobs can be cancelled; this job is '{find(id)['status']}'")
+        return card(find(id))
 
-    @app.post("/escenas/{id}/continuar", status_code=202, response_model=Trabajo, tags=["escenas"], summary="Seguir tras una pausa (revision=pausas)",
-              responses=_errores(e404="No existe", e409="No esta en pausa"))
-    def continuar(id: str):
-        """La escena vuelve a la cola y sigue en la etapa siguiente a la pausa."""
-        if not cola.continuar(buscar(id)["id"]):
-            raise HTTPException(409, f"el trabajo no esta en pausa; esta '{buscar(id)['estado']}'")
-        return ficha(buscar(id))
+    @app.post("/scenes/{id}/resume", status_code=202, response_model=Job, tags=["scenes"], summary="Resume after a pause (review_mode=pauses)",
+              responses=_errors(e404="Does not exist", e409="It is not paused"))
+    def resume(id: str):
+        """The scene goes back to the queue and continues at the stage after the pause."""
+        if not job_queue.resume(find(id)["id"]):
+            raise HTTPException(409, f"the job is not paused; it is '{find(id)['status']}'")
+        return card(find(id))
 
-    @app.post("/escenas/{id}/reintentar", status_code=202, response_model=Trabajo, tags=["escenas"],
-              summary="Seguir un trabajo interrumpido o con error, desde su ultima etapa completa",
-              responses=_errores(e404="No existe", e409="No esta interrumpido ni con error"))
-    def reintentar(id: str):
-        """Repite solo lo que faltaba; los modelos ya generados se aprovechan."""
-        if not cola.reintentar(buscar(id)["id"]):
-            raise HTTPException(409, f"solo se reintenta lo interrumpido o con error; este trabajo esta '{buscar(id)['estado']}'")
-        return ficha(buscar(id))
+    @app.post("/scenes/{id}/retry", status_code=202, response_model=Job, tags=["scenes"],
+              summary="Resume an interrupted or failed job, from its last complete stage",
+              responses=_errors(e404="Does not exist", e409="It is neither interrupted nor failed"))
+    def retry(id: str):
+        """Repeats only what was missing; models already generated are reused."""
+        if not job_queue.retry(find(id)["id"]):
+            raise HTTPException(409, f"only interrupted or failed jobs can be retried; this job is '{find(id)['status']}'")
+        return card(find(id))
 
-    @app.get("/escenas/{id}/registro", tags=["escenas"], summary="Registro completo del pipeline", response_class=FileResponse,
-             responses=_errores(e404="No existe, o aun no ha empezado"))
-    def registro(id: str):
-        """Todo lo que el pipeline ha escrito por pantalla."""
-        f = cola.registro(buscar(id))
+    @app.get("/scenes/{id}/log", tags=["scenes"], summary="Full pipeline log", response_class=FileResponse,
+             responses=_errors(e404="Does not exist, or has not started yet"))
+    def run_log(id: str):
+        """Everything the pipeline has printed."""
+        f = job_queue.run_log(find(id))
         if not f.exists():
-            raise HTTPException(404, "todavia no ha empezado")
+            raise HTTPException(404, "it has not started yet")
         return FileResponse(f, media_type="text/plain; charset=utf-8")
 
-    def entregables(id: str) -> tuple[dict, dict[str, Path]]:
-        """(trabajo, archivos descargables), o error 409 si todavia no hay nada que entregar."""
-        t = buscar(id)
-        if t["estado"] not in CON_ARCHIVOS:
-            raise HTTPException(409, f"todavia no hay resultado: el trabajo esta '{t['estado']}'")
-        return t, archivos_de(cola.salida / t["nombre"])
+    def deliverables(id: str) -> tuple[dict, dict[str, Path]]:
+        """(job, downloadable files), or error 409 if there is nothing to deliver yet."""
+        t = find(id)
+        if t["status"] not in WITH_FILES:
+            raise HTTPException(409, f"there is no result yet: the job is '{t['status']}'")
+        return t, files_of(job_queue.output / t["name"])
 
-    @app.get("/escenas/{id}/resultado", response_model=Resultado, tags=["resultado"], summary="Archivos de la escena",
-             responses=_errores(e404="No existe", e409="Aun no ha terminado"))
-    def resultado(id: str):
-        """Lista de archivos con su tamano y su direccion de descarga."""
-        t, fs = entregables(id)
-        return Resultado(id=id, nombre=t["nombre"], estado=t["estado"], carpeta=str(cola.salida / t["nombre"]),
-                         archivos=[Archivo(ruta=r, bytes=p.stat().st_size, url=f"/escenas/{id}/resultado/{quote(r)}") for r, p in fs.items()])
+    @app.get("/scenes/{id}/result", response_model=Result, tags=["result"], summary="Scene files",
+             responses=_errors(e404="Does not exist", e409="It has not finished yet"))
+    def result(id: str):
+        """List of files with their size and download address."""
+        t, fs = deliverables(id)
+        return Result(id=id, name=t["name"], status=t["status"], folder=str(job_queue.output / t["name"]),
+                         files=[FileInfo(route=r, bytes=p.stat().st_size, url=f"/scenes/{id}/result/{quote(r)}") for r, p in fs.items()])
 
-    @app.get("/escenas/{id}/resultado/{ruta:path}", tags=["resultado"], summary="Descargar un archivo", response_class=FileResponse,
-             responses=_errores(e404="No existe", e409="Aun no ha terminado"))
-    def descargar(id: str, ruta: str):
-        """Un archivo de la lista de /resultado."""
-        p = entregables(id)[1].get(ruta)                # solo lo que esta en la lista: no hay rutas que escapar
+    @app.get("/scenes/{id}/result/{route:path}", tags=["result"], summary="Download a file", response_class=FileResponse,
+             responses=_errors(e404="Does not exist", e409="It has not finished yet"))
+    def download(id: str, route: str):
+        """A file from the /result list."""
+        p = deliverables(id)[1].get(route)                # only what is in the list: there are no paths to escape
         if not p:
-            raise HTTPException(404, f"'{ruta}' no esta en el resultado")
+            raise HTTPException(404, f"'{route}' is not in the result")
         return FileResponse(p, filename=p.name)
 
-    @app.get("/salud", response_model=Salud, tags=["servicio"], summary="Que esta disponible en este PC")
-    def salud():
-        """Servicios disponibles, si hay una escena en marcha y espacio en disco."""
+    @app.get("/health", response_model=Health, tags=["service"], summary="What is available on this PC")
+    def health():
+        """Available services, whether a scene is running and disk space."""
         bl = cfg["blender"]
-        ts = cola.lista(500)
-        exe = Path(bl["exe"] or "-").is_file()           # cadena vacia = no se encontro
-        libre = shutil.disk_usage(cola.salida).free / 2 ** 30
-        return Salud(ok=exe and libre > 5, comfyui=_http(cfg["comfyui"]["url"] + "/system_stats"),
-                     lmstudio=_http(cfg["llm"]["proveedores"]["lmstudio"]["base_url"] + "/models"), blender=exe,
-                     blender_abierto=_responde(bl.get("mcp_host", "127.0.0.1"), int(bl.get("mcp_puerto", 9876))),
-                     ocupado=any(t["estado"] == "ejecutando" for t in ts) or not cola.libre(),
-                     en_cola=sum(t["estado"] == "en_cola" for t in ts), disco_libre_gb=round(libre, 1))
+        ts = job_queue.listing(500)
+        exe = Path(bl["exe"] or "-").is_file()           # empty string = not found
+        free = shutil.disk_usage(job_queue.output).free / 2 ** 30
+        return Health(ok=exe and free > 5, comfyui=_http(cfg["comfyui"]["url"] + "/system_stats"),
+                     lmstudio=_http(cfg["llm"]["providers"]["lmstudio"]["base_url"] + "/models"), blender=exe,
+                     blender_open=_answers(bl.get("mcp_host", "127.0.0.1"), int(bl.get("mcp_port", 9876))),
+                     busy=any(t["status"] == "running" for t in ts) or not job_queue.free(),
+                     queued=sum(t["status"] == "queued" for t in ts), disk_free_gb=round(free, 1))
 
-    @app.post("/apagar", status_code=202, response_model=Mensaje, tags=["servicio"], summary="Apagar la API (corta la escena en marcha)",
-              responses=_errores(e501="Este servidor no se puede apagar por HTTP"))
-    def apagar():
-        """Cierra la API de forma ordenada. La escena en marcha se corta entera; la cola se conserva para la proxima vez."""
-        if not getattr(app.state, "apagar", None):
-            raise HTTPException(501, "este servidor no se puede apagar por HTTP")
-        app.state.apagar()
-        return Mensaje(detail="apagando; si habia una escena en marcha queda como 'interrumpido'")
+    @app.post("/shutdown", status_code=202, response_model=Message, tags=["service"], summary="Shut down the API (cuts the running scene)",
+              responses=_errors(e501="This server cannot be shut down over HTTP"))
+    def shutdown():
+        """Closes the API in an orderly way. The running scene is cut entirely; the queue is kept for next time."""
+        if not getattr(app.state, "shutdown", None):
+            raise HTTPException(501, "this server cannot be shut down over HTTP")
+        app.state.shutdown()
+        return Message(detail="shutting down; if a scene was running it stays as 'interrupted'")
 
-    app.state.cola = cola
+    app.state.job_queue = job_queue
     return app
 
 
-def detener(puerto: int) -> int:
-    """Apaga la API abierta en ese puerto, tras comprobar que es esta. Devuelve 0 si ya no esta abierta."""
-    url = f"http://127.0.0.1:{puerto}"
-    if not _responde("127.0.0.1", puerto):
-        print(f"No hay ninguna API abierta en el puerto {puerto}.")
+def stop(port: int) -> int:
+    """Shuts down the API open on that port, after checking it is this one. Returns 0 if it is no longer open."""
+    url = f"http://127.0.0.1:{port}"
+    if not _answers("127.0.0.1", port):
+        print(f"There is no API open on port {port}.")
         return 0
-    try:                                                # en ese puerto podria haber otro programa
+    try:                                                # another program could be on that port
         if requests.get(url + "/openapi.json", timeout=5).json()["info"]["title"] != "Escenas3D":
             raise ValueError
-        requests.post(url + "/apagar", timeout=10).raise_for_status()
+        requests.post(url + "/shutdown", timeout=10).raise_for_status()
     except (requests.RequestException, ValueError, KeyError, TypeError):
-        print(f"Lo que hay en el puerto {puerto} no es esta API, o no responde. No lo toco.")
+        print(f"What is on port {port} is not this API, or does not answer. I leave it alone.")
         return 1
-    fin = time.time() + 30
-    while time.time() < fin:
-        if not _responde("127.0.0.1", puerto):
-            print("API apagada.")
+    end = time.time() + 30
+    while time.time() < end:
+        if not _answers("127.0.0.1", port):
+            print("API shut down.")
             return 0
         time.sleep(.3)
-    print("La API no se ha cerrado en 30 s. Cierra su ventana.")
+    print("The API has not closed in 30 s. Close its window.")
     return 1
 
 
 def main() -> int:
-    """Linea de comandos: arranca el servidor, o lo detiene con --detener."""
+    """Command line: starts the server, or stops it with --stop."""
     import uvicorn
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--puerto", type=int, default=int(os.environ.get("ESCENAS3D_API_PUERTO", 8765)))
-    ap.add_argument("--detener", action="store_true", help="apaga la API que este abierta en ese puerto")
-    a = ap.parse_args()
-    if a.detener:
-        return detener(a.puerto)
-    if _responde("127.0.0.1", a.puerto):
-        print(f"El puerto {a.puerto} ya esta en uso. Puede que la API ya este abierta: mira http://127.0.0.1:{a.puerto}/docs\n"
-              "Si es otro programa, usa  Iniciar-API.cmd --puerto 8770")
+    ap.add_argument("--port", type=int, default=int(os.environ.get("ESCENAS3D_API_PORT", 8765)))
+    ap.add_argument("--stop", action="store_true", help="shuts down the API open on that port")
+    argv, old = legacy_names.upgrade_argv(sys.argv[1:])
+    if old:
+        print("warning: options from the Spanish version still work, but please use the new ones: " + ", ".join(old), file=sys.stderr)
+    a = ap.parse_args(argv)
+    if a.stop:
+        return stop(a.port)
+    if _answers("127.0.0.1", a.port):
+        print(f"Port {a.port} is already in use. The API may already be open: look at http://127.0.0.1:{a.port}/docs\n"
+              "If it is another program, use  Start-API.cmd --port 8770")
         return 1
-    print(f"Escenas3D API en http://127.0.0.1:{a.puerto}  |  contrato y pruebas: http://127.0.0.1:{a.puerto}/docs  \n"
-          "Para apagarla: Ctrl+C, cerrar esta ventana o Detener-API.cmd. Una escena a medias se corta y queda como interrumpida.")
-    app = crear_app()
-    srv = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=a.puerto, log_level="warning", timeout_graceful_shutdown=3))
-    app.state.apagar = lambda: setattr(srv, "should_exit", True)
-    al_cerrar_ventana(app.state.cola.parar)
+    print(f"Escenas3D API at http://127.0.0.1:{a.port}  |  contract and tests: http://127.0.0.1:{a.port}/docs  \n"
+          "To shut it down: Ctrl+C, close this window or Stop-API.cmd. A half-done scene is cut and stays as interrupted.")
+    app = create_app()
+    srv = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=a.port, log_level="warning", timeout_graceful_shutdown=3))
+    app.state.shutdown = lambda: setattr(srv, "should_exit", True)
+    on_window_close(app.state.job_queue.stop_)
     try:
         srv.run()
     except KeyboardInterrupt:
         pass
-    print("API apagada.")
+    print("API shut down.")
     return 0
 
 

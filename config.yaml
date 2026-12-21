@@ -1,85 +1,85 @@
 # ============================================================
-#  Escenas3D - configuracion
-#  Foto(s) o texto de un escenario -> escena 3D con objetos separados para Unreal
+#  Escenas3D - configuration
+#  Photo(s) or text of a place -> 3D scene with separate objects for Unreal
 # ============================================================
 
-# Lo propio de cada equipo (rutas, modelos de LLM...) no se cambia aqui: copia config.local.ejemplo.yaml como
-# config.local.yaml y pon alli solo lo que sea distinto. Guia de cada ajuste: docs/configuracion.md
+# What belongs to each PC (paths, LLM models...) is not changed here: copy config.local.example.yaml as
+# config.local.yaml and put there only what is different. Guide to every setting: docs/configuration.md
 
 # --- ComfyUI -----------------------------------------------------------------
 comfyui:
   url: http://127.0.0.1:8188
-  comando_arranque: null             # orden que lo abre si no responde; null = abrelo tu antes
-  carpeta_modelos: null              # solo para descargar_modelos.py; null = se lo pregunta a ComfyUI
-  timeout_referencia_s: 600
+  start_command: null             # command that opens it if it does not answer; null = open it yourself first
+  models_folder: null              # only for download_models.py; null = ask ComfyUI
+  reference_timeout_s: 600
   timeout_3d_s: 3600
 
-# --- Cerebro (LLM) -----------------------------------------------------------
-#   lmstudio : modelos locales de LM Studio (gratis)
-#   openai   : cualquier API compatible con OpenAI (OpenAI, Ollama, OpenRouter, vLLM, Gemini...)
-#   claude   : API de Anthropic
-#   ninguno  : sin LLM; vocabulario + catalogo + medidas de la foto
-# Cambiar al vuelo:  Escena.cmd --llm ninguno
-# Las claves van SOLO en variables de entorno (clave_env), nunca en este archivo.
+# --- Brain (LLM) -------------------------------------------------------------
+#   lmstudio : local LM Studio models (free)
+#   openai   : any OpenAI-compatible API (OpenAI, Ollama, OpenRouter, vLLM, Gemini...)
+#   claude   : Anthropic API
+#   none     : no LLM; vocabulary + catalog + measures from the photo
+# Change on the fly:  Scene.cmd --llm none
+# Keys go ONLY in environment variables (key_env), never in this file.
 llm:
-  proveedor: lmstudio
+  provider: lmstudio
   timeout_s: 900
-  modelo_residente: null             # modelo que se deja cargado en LM Studio al terminar; null = el que hubiera
-  lms_exe: auto                      # programa `lms` de LM Studio; auto = ~/.lmstudio/bin
-  proveedores:
+  resident_model: null             # model left loaded in LM Studio at the end; null = whatever was there
+  lms_exe: auto                      # LM Studio's `lms` program; auto = ~/.lmstudio/bin
+  providers:
     lmstudio:
-      tipo: openai
+      kind: openai
       base_url: http://127.0.0.1:1234/v1
-      clave_env: null
-      gestionar_memoria: true        # cargar/descargar con `lms` (no cabe a la vez que ComfyUI)
-      contexto: 16384
-      extra: {reasoning_effort: none}   # campos de mas en la peticion. Sin "pensar", el revisor tarda 7 s en vez de minutos y acierta igual
-      modelos:
-        analista_vision: qwen/qwen3.8-27b
-        modelador_codigo: qwen/qwen3-coder-next
-        revisor: qwen/qwen3.8-27b
+      key_env: null
+      manage_memory: true        # load/unload with `lms` (it does not fit at the same time as ComfyUI)
+      context: 16384
+      extra: {reasoning_effort: none}   # extra request fields. Without "thinking", the reviewer takes 7 s instead of minutes and is just as right
+      models:
+        vision_analyst: qwen/qwen3.8-27b
+        code_modeler: qwen/qwen3-coder-next
+        reviewer: qwen/qwen3.8-27b
     openai:
-      tipo: openai
+      kind: openai
       base_url: https://api.openai.com/v1
-      clave_env: OPENAI_API_KEY
-      modelos:                       # pon aqui los modelos de tu cuenta
-        analista_vision: gpt-5
-        modelador_codigo: gpt-5
-        revisor: gpt-5
-    # Ejemplos de otros servidores compatibles (usar con --llm <nombre>):
+      key_env: OPENAI_API_KEY
+      models:                       # put the models of your account here
+        vision_analyst: gpt-5
+        code_modeler: gpt-5
+        reviewer: gpt-5
+    # Examples of other compatible servers (use with --llm <name>):
     ollama:
-      tipo: openai
+      kind: openai
       base_url: http://127.0.0.1:11434/v1
-      clave_env: null
-      modelos: {analista_vision: qwen3-vl, modelador_codigo: qwen3-coder, revisor: qwen3-vl}
+      key_env: null
+      models: {vision_analyst: qwen3-vl, code_modeler: qwen3-coder, reviewer: qwen3-vl}
     openrouter:
-      tipo: openai
+      kind: openai
       base_url: https://openrouter.ai/api/v1
-      clave_env: OPENROUTER_API_KEY
-      modelos: {analista_vision: qwen/qwen3-vl-235b-a22b-instruct, modelador_codigo: qwen/qwen3-coder, revisor: qwen/qwen3-vl-235b-a22b-instruct}
+      key_env: OPENROUTER_API_KEY
+      models: {vision_analyst: qwen/qwen3-vl-235b-a22b-instruct, code_modeler: qwen/qwen3-coder, reviewer: qwen/qwen3-vl-235b-a22b-instruct}
     gemini:
-      tipo: openai
+      kind: openai
       base_url: https://generativelanguage.googleapis.com/v1beta/openai
-      clave_env: GEMINI_API_KEY
-      modelos: {analista_vision: gemini-2.5-pro, modelador_codigo: gemini-2.5-pro, revisor: gemini-2.5-pro}
+      key_env: GEMINI_API_KEY
+      models: {vision_analyst: gemini-2.5-pro, code_modeler: gemini-2.5-pro, reviewer: gemini-2.5-pro}
     claude:
-      tipo: anthropic
-      clave_env: ANTHROPIC_API_KEY
-      esfuerzo: medium
-      modelos:
-        analista_vision: claude-opus-5-5
-        modelador_codigo: claude-opus-5-5
-        revisor: claude-opus-5-5
+      kind: anthropic
+      key_env: ANTHROPIC_API_KEY
+      effort: medium
+      models:
+        vision_analyst: claude-opus-5-5
+        code_modeler: claude-opus-5-5
+        reviewer: claude-opus-5-5
 
-revision: nunca                      # nunca | pausas (para en maqueta, objetos y escena)
+review_mode: never                      # never | pauses (stops at blockout, objects and scene)
 
-agente:
-  max_rondas_revision: 2             # rondas de correccion tras el render final
-  max_reintentos_objeto: 1
-  semilla: 42
+agent:
+  max_review_rounds: 2             # correction rounds after the final render
+  max_object_retries: 1
+  seed: 42
 
-# Nombres de archivo dentro de la carpeta de modelos de ComfyUI (docs/modelos.md)
-modelos:
+# File names inside the ComfyUI models folder (docs/models.md)
+models:
   flux_unet: flux-2-klein-4b-fp8.safetensors
   flux_text_encoder: qwen_3_4b.safetensors
   flux_vae: flux2-vae.safetensors
@@ -92,42 +92,42 @@ modelos:
 vision:
   sam3: sam3.1_multiplex_fp16.safetensors
   moge: moge_2_vitl_normal_fp16.safetensors
-  umbral_deteccion: 0.5
-  altura_techo_m: 2.44
+  detection_threshold: 0.5
+  ceiling_height_m: 2.44
 
-objetos:
-  resolucion_forma: 1024             # TRELLIS: 1024 ~5 min/objeto; 1536 mas detalle, ~15 min
-  triangulos: {pequeno: 8000, mediano: 16000, grande: 25000}
-  textura: 2048
-  max_objetos: 25
+objects:
+  shape_resolution: 1024             # TRELLIS: 1024 ~5 min/object; 1536 more detail, ~15 min
+  triangles: {little: 8000, medium: 16000, big: 25000}
+  texture: 2048
+  max_objects: 25
 
-# Ajustes finos de FLUX.2 y TRELLIS.2. Por objeto, `objetos` cambia triangulos, textura y resolucion de forma.
-referencia: {resolucion: 1024, pasos: 4}
-trellis: {resolucion_forma: 1024}
-texturas: {resolucion: 2048}
+# Fine settings of FLUX.2 and TRELLIS.2. Per object, `objects` changes triangles, texture and shape resolution.
+reference: {resolution: 1024, steps: 4}
+trellis: {shape_resolution: 1024}
+textures: {resolution: 2048}
 mid_poly:
-  triangulos_objetivo: 25000
-  triangulos_min: 15000
-  triangulos_max: 30000
-  remesh_resolucion: 1024            # malla intermedia de la que salen el mid-poly y el normal map
-  suavizado_iter: 2                  # mas de 3 redondea los cantos
-  reproyectar: 0.5                   # 0..1, acerca el remesh a la superficie original
-  angulo_suavizado: 60
+  target_triangles: 25000
+  min_triangles: 15000
+  max_triangles: 30000
+  remesh_resolution: 1024            # intermediate mesh the mid-poly and the normal map come from
+  smoothing_iter: 2                  # more than 3 rounds the edges
+  reproject: 0.5                   # 0..1, brings the remesh closer to the original surface
+  smoothing_angle: 60
 
-materiales:
-  polyhaven: true                    # texturas CC0, se cachean en library/materiales
-  resolucion: 1k
-  limite_total_mb: 200
+materials:
+  polyhaven: true                    # CC0 textures, cached in library/materials
+  resolution: 1k
+  total_limit_mb: 200
 
 render:
-  motor: CYCLES                      # CYCLES | BLENDER_EEVEE
-  muestras: 96
-  resolucion: 1024
-  muestras_control: 24
+  engine: CYCLES                      # CYCLES | BLENDER_EEVEE
+  samples: 96
+  resolution: 1024
+  control_samples: 24
 
 blender:
-  exe: auto         # auto = el mas nuevo de Archivos de programa, o el del PATH
-  modo: auto        # auto: en tu Blender abierto si el addon MCP responde, si no sin interfaz | mcp: igual, pero avisa si no puede | headless
+  exe: auto         # auto = the newest in Program Files, or the one on the PATH
+  mode: auto        # auto: in your open Blender if the MCP addon answers, otherwise headless | mcp: the same, but warns if it cannot | headless
   mcp_host: 127.0.0.1
-  mcp_puerto: 9876
+  mcp_port: 9876
   timeout_s: 1800

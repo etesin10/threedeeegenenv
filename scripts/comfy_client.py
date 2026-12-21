@@ -1,4 +1,4 @@
-"""Cliente minimo de la API HTTP de ComfyUI (subir imagen, encolar, esperar, recoger salidas)."""
+"""Minimal client of the ComfyUI HTTP API (upload image, queue, wait, collect outputs)."""
 from __future__ import annotations
 
 import json
@@ -13,14 +13,14 @@ import requests
 
 
 class ComfyError(RuntimeError):
-    """ComfyUI no arranca, rechaza el workflow o falla al ejecutarlo."""
+    """ComfyUI does not start, rejects the workflow or fails to run it."""
 
 
 class Comfy:
-    """Conexion con un servidor de ComfyUI. Los resultados se bajan por HTTP: no hace falta saber donde los guarda."""
+    """Connection to a ComfyUI server. Results are downloaded over HTTP: there is no need to know where it saves them."""
 
     def __init__(self, cfg: dict, log=print):
-        """`cfg` es la configuracion completa; se usa su apartado `comfyui`."""
+        """`cfg` is the full configuration; its `comfyui` section is used."""
         c = cfg["comfyui"]
         self.url = c["url"].rstrip("/")
         self.cfg = c
@@ -28,42 +28,42 @@ class Comfy:
         self.client_id = uuid.uuid4().hex
         self._tmp: tempfile.TemporaryDirectory | None = None
 
-    # -------------------------------------------------------------- servidor
+    # -------------------------------------------------------------- server
     def alive(self) -> bool:
-        """Responde el servidor."""
+        """The server answers."""
         try:
             return requests.get(self.url + "/system_stats", timeout=3).ok
         except requests.RequestException:
             return False
 
     def ensure_running(self, wait_s: int = 240) -> None:
-        """Arranca ComfyUI con comfyui.comando_arranque si no responde, y espera a que este listo."""
+        """Starts ComfyUI with comfyui.start_command if it does not answer, and waits until it is ready."""
         if self.alive():
             return
-        cmd = self.cfg.get("comando_arranque")
+        cmd = self.cfg.get("start_command")
         if not cmd:
-            raise ComfyError(f"ComfyUI no responde en {self.url}. Abrelo, o pon comfyui.comando_arranque en config.local.yaml (docs/configuracion.md)")
-        self.log(f"ComfyUI no esta activo; arrancando: {cmd}")
-        flag = "CREATE_NO_WINDOW" if self.cfg.get("oculto") else "CREATE_NEW_CONSOLE"
+            raise ComfyError(f"ComfyUI does not answer at {self.url}. Open it, or set comfyui.start_command in config.local.yaml (docs/configuration.md)")
+        self.log(f"ComfyUI is not running; starting: {cmd}")
+        flag = "CREATE_NO_WINDOW" if self.cfg.get("hidden") else "CREATE_NEW_CONSOLE"
         subprocess.Popen(cmd, shell=True, creationflags=getattr(subprocess, flag, 0))
         t0 = time.time()
         while time.time() - t0 < wait_s:
             if self.alive():
-                self.log("ComfyUI listo.")
+                self.log("ComfyUI ready.")
                 return
             time.sleep(3)
-        raise ComfyError("ComfyUI no arranco a tiempo")
+        raise ComfyError("ComfyUI did not start in time")
 
     def free_memory(self) -> None:
-        """Pide a ComfyUI que descargue sus modelos."""
+        """Asks ComfyUI to unload its models."""
         try:
             requests.post(self.url + "/free", json={"unload_models": True, "free_memory": True}, timeout=30)
         except requests.RequestException:
             pass
 
-    # -------------------------------------------------------------- trabajos
+    # -------------------------------------------------------------- jobs
     def upload_image(self, path: Path) -> str:
-        """Sube una imagen a la carpeta de entrada de ComfyUI y devuelve el nombre para LoadImage."""
+        """Uploads an image to the ComfyUI input folder and returns the name for LoadImage."""
         with open(path, "rb") as f:
             r = requests.post(self.url + "/upload/image",
                               files={"image": (path.name, f, "image/png")},
@@ -72,24 +72,24 @@ class Comfy:
         j = r.json()
         return f"{j['subfolder']}/{j['name']}" if j.get("subfolder") else j["name"]
 
-    def run(self, prompt: dict, timeout_s: int, reintentos_caida: int = 1) -> dict:
-        """Ejecuta el workflow. Si ComfyUI se cae a mitad, lo reinicia y reenvia el trabajo."""
-        for intento in range(reintentos_caida + 1):
+    def run(self, prompt: dict, timeout_s: int, crash_retries: int = 1) -> dict:
+        """Runs the workflow. If ComfyUI crashes halfway, it restarts it and resends the job."""
+        for attempt in range(crash_retries + 1):
             self.ensure_running()
             try:
                 return self._run(prompt, timeout_s)
             except requests.RequestException as e:
-                if intento >= reintentos_caida:
-                    raise ComfyError(f"ComfyUI se cayo durante el trabajo ({type(e).__name__}); "
-                                     "revisa su ventana o su registro (suele ser falta de memoria)") from e
-                self.log("  ComfyUI se cayo durante el trabajo; lo reinicio y reenvio el trabajo")
+                if attempt >= crash_retries:
+                    raise ComfyError(f"ComfyUI crashed during the job ({type(e).__name__}); "
+                                     "check its window or its log (it is usually lack of memory)") from e
+                self.log("  ComfyUI crashed during the job; restarting it and resending the job")
                 time.sleep(5)
 
     def _run(self, prompt: dict, timeout_s: int) -> dict:
-        """Encola un workflow y espera sus salidas, consultando el historial."""
+        """Queues a workflow and waits for its outputs, polling the history."""
         r = requests.post(self.url + "/prompt", json={"prompt": prompt, "client_id": self.client_id}, timeout=60)
         if not r.ok:
-            raise ComfyError(f"ComfyUI rechazo el workflow: {r.text[:1500]}")
+            raise ComfyError(f"ComfyUI rejected the workflow: {r.text[:1500]}")
         pid = r.json()["prompt_id"]
         t0 = time.time()
         while time.time() - t0 < timeout_s:
@@ -100,7 +100,7 @@ class Comfy:
                 if st.get("status_str") == "error":
                     msgs = [m for m in st.get("messages", []) if m[0] == "execution_error"]
                     detail = msgs[0][1] if msgs else st
-                    raise ComfyError(f"Error en ComfyUI: {json.dumps(detail)[:1500]}")
+                    raise ComfyError(f"Error in ComfyUI: {json.dumps(detail)[:1500]}")
                 if st.get("completed"):
                     return entry.get("outputs", {})
             time.sleep(2)
@@ -108,14 +108,14 @@ class Comfy:
             requests.post(self.url + "/interrupt", json={"prompt_id": pid}, timeout=10)
         except requests.RequestException:
             pass
-        raise ComfyError(f"ComfyUI tardo mas de {timeout_s}s")
+        raise ComfyError(f"ComfyUI took more than {timeout_s}s")
 
     def collect(self, outputs: dict, suffixes: tuple[str, ...]) -> list[Path]:
-        """Baja a una carpeta temporal los archivos de las salidas con esas extensiones (se borra al acabar el programa)."""
+        """Downloads to a temporary folder the output files with those extensions (deleted when the program ends)."""
         self._tmp = self._tmp or tempfile.TemporaryDirectory(prefix="escenas3d_")
         found: list[Path] = []
 
-        def bajar(o: dict) -> Path:
+        def lower(o: dict) -> Path:
             sub = o.get("subfolder", "").replace("\\", "/")
             r = requests.get(self.url + "/view", params={"filename": o["filename"], "subfolder": sub, "type": "output"}, timeout=300)
             r.raise_for_status()
@@ -128,7 +128,7 @@ class Comfy:
             if isinstance(o, dict):
                 fn = o.get("filename")
                 if isinstance(fn, str) and fn.lower().endswith(suffixes) and o.get("type", "output") == "output":
-                    found.append(bajar(o))
+                    found.append(lower(o))
                 for v in o.values():
                     walk(v)
             elif isinstance(o, list):
@@ -140,7 +140,7 @@ class Comfy:
 
     @staticmethod
     def copy_to(src: Path, dst: Path) -> Path:
-        """Copia un resultado a su sitio definitivo, creando la carpeta."""
+        """Copies a result to its final place, creating the folder."""
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dst)
         return dst

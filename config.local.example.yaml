@@ -1,0 +1,26 @@
+# Settings of THIS PC. Copy this file as config.local.yaml (git ignores it) and keep only what you change.
+# Everything you leave out comes from config.yaml. Explanation: docs/configuration.md
+# Files written for the Spanish version (comando_arranque, proveedor...) still work: see docs/migration.md
+
+# Open ComfyUI by itself when it does not answer:
+# comfyui:
+#   start_command: '"C:/path/to/start_comfyui.cmd"'
+#   models_folder: D:/ComfyUI/models
+
+# Blender in an unusual folder:
+# blender:
+#   exe: D:/Programs/Blender/blender.exe
+
+# Another default LLM, or smaller models:
+# llm:
+#   provider: none
+#   providers:
+#     lmstudio:
+#       models:
+#         vision_analyst: google/gemma-4-e4b
+#         code_modeler: google/gemma-4-e4b
+#         reviewer: google/gemma-4-e4b
+
+# Less memory and faster, with less detail:
+# render: {engine: BLENDER_EEVEE, samples: 64}
+# objects: {max_objects: 12, texture: 1024}

@@ -1,4 +1,4 @@
-"""Utilidades comunes de los scripts que corren dentro de Blender."""
+"""Shared utilities of the scripts that run inside Blender."""
 import math
 import os
 
@@ -7,19 +7,19 @@ import numpy as np
 from mathutils import Vector
 
 
-def vaciar():
-    """Escena nueva y vacia. En el Blender abierto del usuario no se reinicia nada: se estrena escena y se borra la anterior."""
+def clear_scene():
+    """New, empty scene. In the user's open Blender nothing is reset: a new scene is created and the previous one deleted."""
     token = os.environ.get("ESCENAS3D_MCP")
     if token:
-        s = bpy.data.scenes.new("Escena3D")
+        s = bpy.data.scenes.new("Scene3D")
         s["escenas3d"] = token
         for w in bpy.context.window_manager.windows:
             w.scene = s
-        for otra in [x for x in bpy.data.scenes if x != s]:
-            bpy.data.scenes.remove(otra)
-        for grupo in ("objects", "collections", "meshes", "curves", "materials", "images", "lights", "cameras", "worlds", "node_groups"):
-            bpy.data.batch_remove([x for x in getattr(bpy.data, grupo) if not x.library and x.name != "Render Result"])
-        s.name = "Escena"
+        for other in [x for x in bpy.data.scenes if x != s]:
+            bpy.data.scenes.remove(other)
+        for group in ("objects", "collections", "meshes", "curves", "materials", "images", "lights", "cameras", "worlds", "node_groups"):
+            bpy.data.batch_remove([x for x in getattr(bpy.data, group) if not x.library and x.name != "Render Result"])
+        s.name = "Scene"
     else:
         bpy.ops.wm.read_factory_settings(use_empty=True)
         s = bpy.context.scene
@@ -28,57 +28,57 @@ def vaciar():
     return s
 
 
-def lineal(c):
-    """sRGB -> lineal para un color suelto [r, g, b]."""
+def linear(c):
+    """sRGB -> linear for a single color [r, g, b]."""
     return [(x / 12.92 if x <= .04045 else ((x + .055) / 1.055) ** 2.4) for x in c]
 
 
-def material(nombre, s):
-    """Principled exportable (solo imagenes y constantes). s: color sRGB 0..1, metal, rug, tex{base,rough,normal}, alfa, emision"""
-    m = bpy.data.materials.get(nombre) or bpy.data.materials.new(nombre)
+def material(name, s):
+    """Exportable Principled (only images and constants). s: sRGB color 0..1, metal, rough, tex{base,rough,normal}, alpha, emission"""
+    m = bpy.data.materials.get(name) or bpy.data.materials.new(name)
     m.use_nodes = True
     nt = m.node_tree
     nt.nodes.clear()
     out = nt.nodes.new("ShaderNodeOutputMaterial")
     b = nt.nodes.new("ShaderNodeBsdfPrincipled")
     nt.links.new(b.outputs[0], out.inputs[0])
-    b.inputs["Base Color"].default_value = (*lineal(s.get("color", [.6, .6, .6])[:3]), 1)
+    b.inputs["Base Color"].default_value = (*linear(s.get("color", [.6, .6, .6])[:3]), 1)
     b.inputs["Metallic"].default_value = s.get("metal", 0.0)
-    b.inputs["Roughness"].default_value = s.get("rug", .5)
-    if s.get("transmision"):
-        b.inputs["Transmission Weight"].default_value = s["transmision"]
+    b.inputs["Roughness"].default_value = s.get("rough", .5)
+    if s.get("transmission"):
+        b.inputs["Transmission Weight"].default_value = s["transmission"]
         b.inputs["IOR"].default_value = s.get("ior", 1.1)
-    if s.get("emision"):
-        b.inputs["Emission Strength"].default_value = s["emision"]
+    if s.get("emission"):
+        b.inputs["Emission Strength"].default_value = s["emission"]
     tex = s.get("tex") or {}
 
-    def img(ruta, datos):
+    def img(route, data):
         n = nt.nodes.new("ShaderNodeTexImage")
-        n.image = bpy.data.images.load(ruta, check_existing=True)
-        if datos:
+        n.image = bpy.data.images.load(route, check_existing=True)
+        if data:
             n.image.colorspace_settings.name = "Non-Color"
         return n
     if tex.get("base"):
         n = img(tex["base"], False)
         nt.links.new(n.outputs[0], b.inputs["Base Color"])
-        if s.get("emision"):
+        if s.get("emission"):
             nt.links.new(n.outputs[0], b.inputs["Emission Color"])
         if s.get("alfa"):
             nt.links.new(n.outputs[1], b.inputs["Alpha"])
-    elif s.get("emision"):
-        b.inputs["Emission Color"].default_value = (*lineal(s["color"][:3]), 1)
+    elif s.get("emission"):
+        b.inputs["Emission Color"].default_value = (*linear(s["color"][:3]), 1)
     if tex.get("rough"):
         nt.links.new(img(tex["rough"], True).outputs[0], b.inputs["Roughness"])
     if tex.get("normal"):
         nm = nt.nodes.new("ShaderNodeNormalMap")
-        nm.inputs["Strength"].default_value = s.get("relieve", .6)
+        nm.inputs["Strength"].default_value = s.get("relief", .6)
         nt.links.new(img(tex["normal"], True).outputs[0], nm.inputs["Color"])
         nt.links.new(nm.outputs[0], b.inputs["Normal"])
     return m
 
 
-def uv_cubico(o, escala=1.0, girar=False):
-    """UV por proyeccion de caja a escala real: 1 repeticion = `escala` metros. girar: veta en vertical."""
+def uv_cubic(o, scale=1.0, rotate=False):
+    """Box-projection UV at real scale: 1 repeat = `scale` meters. rotate: vertical grain."""
     me = o.data
     uv = (me.uv_layers.get("UVMap") or me.uv_layers.new(name="UVMap")).data
     for p in me.polygons:
@@ -87,11 +87,11 @@ def uv_cubico(o, escala=1.0, girar=False):
         for li in p.loop_indices:
             c = o.matrix_world @ me.vertices[me.loops[li].vertex_index].co
             a, b = {0: (c.y, c.z), 1: (c.x, c.z), 2: (c.x, c.y)}[ax]
-            uv[li].uv = ((b / escala, a / escala) if girar else (a / escala, b / escala))
+            uv[li].uv = ((b / scale, a / scale) if rotate else (a / scale, b / scale))
 
 
-def unir(objs, nombre):
-    """Funde varios objetos en uno, con ese nombre."""
+def join(objs, name):
+    """Merges several objects into one, with that name."""
     bpy.ops.object.select_all(action="DESELECT")
     for o in objs:
         o.select_set(True)
@@ -99,24 +99,24 @@ def unir(objs, nombre):
     if len(objs) > 1:
         bpy.ops.object.join()
     o = bpy.context.view_layer.objects.active
-    o.name = nombre
-    o.data.name = nombre + "_malla"
+    o.name = name
+    o.data.name = name + "_mesh"
     return o
 
 
-def suavizar(o, angulo=35):
-    """Sombreado suave con aristas vivas a partir de `angulo` grados y normales ponderadas por area."""
+def smooth(o, angle=35):
+    """Smooth shading with sharp edges from `angle` degrees and area-weighted normals."""
     bpy.ops.object.select_all(action="DESELECT")
     o.select_set(True)
     bpy.context.view_layer.objects.active = o
-    bpy.ops.object.shade_smooth_by_angle(angle=math.radians(angulo), keep_sharp_edges=True)
+    bpy.ops.object.shade_smooth_by_angle(angle=math.radians(angle), keep_sharp_edges=True)
     m = o.modifiers.new("wn", "WEIGHTED_NORMAL")
     m.keep_sharp = True
     bpy.ops.object.modifier_apply(modifier=m.name)
 
 
-def exportar(objs, glb=None, fbx=None):
-    """Exporta esos objetos a GLB y/o FBX con los ajustes que espera Unreal (escala, tangentes, sin animacion)."""
+def export(objs, glb=None, fbx=None):
+    """Exports those objects to GLB and/or FBX with the settings Unreal expects (scale, tangents, no animation)."""
     bpy.ops.object.select_all(action="DESELECT")
     for o in objs:
         o.select_set(True)
@@ -130,20 +130,20 @@ def exportar(objs, glb=None, fbx=None):
                                  path_mode="RELATIVE", add_leaf_bones=False, bake_anim=False)
 
 
-def motor(s, nombre="CYCLES", muestras=64, res=(1024, 1024)):
-    """Prepara el render: motor, muestras, tamano y, con Cycles, la GPU que haya."""
+def engine(s, name="CYCLES", samples=64, res=(1024, 1024)):
+    """Prepares the render: engine, samples, size and, with Cycles, whatever GPU there is."""
     s.render.resolution_x, s.render.resolution_y = res
     s.render.resolution_percentage = 100
     s.render.image_settings.file_format = "PNG"
-    if nombre != "CYCLES":
+    if name != "CYCLES":
         s.render.engine = "BLENDER_EEVEE"
-        s.eevee.taa_render_samples = muestras
+        s.eevee.taa_render_samples = samples
         return
     s.render.engine = "CYCLES"
-    s.cycles.samples = muestras
+    s.cycles.samples = samples
     s.cycles.use_denoising = True
     s.cycles.max_bounces = 8
-    try:                                         # GPU si la hay (HIP en AMD, OptiX/CUDA en NVIDIA...)
+    try:                                         # GPU if there is one (HIP on AMD, OptiX/CUDA on NVIDIA...)
         pr = bpy.context.preferences.addons["cycles"].preferences
         for t in ("OPTIX", "CUDA", "HIP", "ONEAPI", "METAL"):
             try:
@@ -158,11 +158,11 @@ def motor(s, nombre="CYCLES", muestras=64, res=(1024, 1024)):
                 s.cycles.device = "GPU"
                 break
     except Exception as e:
-        print("aviso GPU:", e)
+        print("GPU warning:", e)
 
 
-def camara_estudio(s, o):
-    """Vista 3/4 del objeto con luz neutra, para las revisiones."""
+def studio_camera(s, o):
+    """3/4 view of the object with neutral light, for reviews."""
     pts = [o.matrix_world @ Vector(c) for c in o.bound_box]
     cen = sum(pts, Vector()) / 8
     r = max((p - cen).length for p in pts)
@@ -174,38 +174,38 @@ def camara_estudio(s, o):
     cam.data.clip_start = r * .01
     s.collection.objects.link(cam)
     s.camera = cam
-    sol = bpy.data.objects.new("sol", bpy.data.lights.new("sol", "SUN"))
-    sol.data.energy, sol.data.angle = 2.5, .3
-    sol.rotation_euler = (math.radians(45), 0, math.radians(35))
-    s.collection.objects.link(sol)
+    sun = bpy.data.objects.new("sun", bpy.data.lights.new("sun", "SUN"))
+    sun.data.energy, sun.data.angle = 2.5, .3
+    sun.rotation_euler = (math.radians(45), 0, math.radians(35))
+    s.collection.objects.link(sun)
     w = bpy.data.worlds.new("w")
     w.use_nodes = True
     w.node_tree.nodes["Background"].inputs[0].default_value = (.9, .9, .9, 1)
     w.node_tree.nodes["Background"].inputs[1].default_value = .8
     s.world = w
     s.view_settings.view_transform = "Standard"
-    return [cam, sol]
+    return [cam, sun]
 
 
-# ------------------------------------------------------------------ pixeles e imagenes de los materiales
+# ------------------------------------------------------------------ material pixels and images
 def lin(c):
-    """sRGB -> lineal, sobre una matriz de numpy (para una lista suelta de tres valores esta `lineal`)."""
+    """sRGB -> linear, on a numpy array (for a loose list of three values there is `linear`)."""
     return np.where(c <= .04045, c / 12.92, ((np.maximum(c, 0) + .055) / 1.055) ** 2.4)
 
 
 def srgb(c):
-    """Lineal -> sRGB, recortado a 0..1."""
+    """Linear -> sRGB, clipped to 0..1."""
     c = np.clip(c, 0, 1)
     return np.where(c <= .0031308, c * 12.92, 1.055 * c ** (1 / 2.4) - .055)
 
 
 def bsdf(m):
-    """Nodo Principled de un material, o None."""
+    """Principled node of a material, or None."""
     return m.node_tree and next((n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
 
 
-def imagen_de(s):
-    """Imagen que alimenta una entrada de un nodo (saltando separadores y mezclas), o None si es un valor constante."""
+def image_of(s):
+    """Image that feeds a node input (skipping separators and mixes), or None if it is a constant value."""
     n = s.links[0].from_node if s.links else None
     while n is not None and n.type != "TEX_IMAGE":
         e = next((i for i in n.inputs if i.links), None)
@@ -213,32 +213,32 @@ def imagen_de(s):
     return n.image if n else None
 
 
-def leer_pixeles(im):
-    """Pixeles de una imagen como matriz (alto, ancho, 4), tal como estan guardados."""
+def read_pixels(im):
+    """Pixels of an image as an array (height, width, 4), as they are stored."""
     px = np.empty(len(im.pixels), np.float32)
     im.pixels.foreach_get(px)
     return px.reshape(im.size[1], im.size[0], 4)
 
 
-def guardar_pixeles(im, px):
-    """Devuelve a la imagen los pixeles cambiados y la empaqueta, para que el exportador use esa version."""
+def save_pixels(im, px):
+    """Gives the changed pixels back to the image and packs it, so that the exporter uses that version."""
     im.pixels.foreach_set(px.ravel())
     im.update()
     im.pack()
 
 
-def guardar_texturas(carpeta, nombre):
-    """Deja en PNG sueltos todas las imagenes de la escena: el FBX las enlaza, no las lleva dentro."""
-    carpeta.mkdir(parents=True, exist_ok=True)
+def save_textures(folder, name):
+    """Saves every image of the scene as a loose PNG: the FBX links them, it does not carry them inside."""
+    folder.mkdir(parents=True, exist_ok=True)
     for im in bpy.data.images:
         if im.size[0]:
-            im.filepath_raw = str(carpeta / f"T_{nombre}_{''.join(ch if ch.isalnum() else '_' for ch in im.name)}.png")
+            im.filepath_raw = str(folder / f"T_{name}_{''.join(ch if ch.isalnum() else '_' for ch in im.name)}.png")
             im.file_format = "PNG"
             im.save()
 
 
-def ver_por_camara():
-    """En el Blender abierto: vista desde la camara y con materiales, para ver como avanza la escena."""
+def show_by_camera():
+    """In the open Blender: view from the camera and with materials, to see how the scene progresses."""
     if bpy.app.background:
         return
     for w in bpy.context.window_manager.windows:

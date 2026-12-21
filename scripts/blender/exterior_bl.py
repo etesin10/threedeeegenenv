@@ -1,228 +1,228 @@
-"""Terreno, edificios, sendero y cielo de las escenas de exterior. Lo usa montar_escena.py."""
+"""Terrain, buildings, path and sky of exterior scenes. Used by assemble_scene.py."""
 import math
 
 import bpy
 import numpy as np
 from mathutils import Matrix, Vector
 
-import plantillas as pl
+import templates as pl
 
-PLANTA = 3.3                # altura entre forjados
+PLANT = 3.3                # height between floors
 
 
-def suave(a, r):
-    """Media movil repetida (Blender no trae scipy)."""
+def soft(a, r):
+    """Repeated moving average (Blender does not ship scipy)."""
     for _ in range(2):
-        for eje in (0, 1):
-            c = np.cumsum(np.pad(a, [(r + 1, r) if i == eje else (0, 0) for i in (0, 1)], mode="edge"), eje)
-            n = a.shape[eje]
-            a = (np.take(c, range(2 * r + 1, 2 * r + 1 + n), eje) - np.take(c, range(n), eje)) / (2 * r + 1)
+        for axis in (0, 1):
+            c = np.cumsum(np.pad(a, [(r + 1, r) if i == axis else (0, 0) for i in (0, 1)], mode="edge"), axis)
+            n = a.shape[axis]
+            a = (np.take(c, range(2 * r + 1, 2 * r + 1 + n), axis) - np.take(c, range(n), axis)) / (2 * r + 1)
     return a
 
 
-def _malla(nombre, V, F, uv=None):
-    """Objeto nuevo a partir de vertices y caras. `uv`, si se da, es una coordenada por vertice."""
-    me = bpy.data.meshes.new(nombre)
+def _mesh(name, V, F, uv=None):
+    """New object from vertices and faces. `uv`, if given, is one coordinate per vertex."""
+    me = bpy.data.meshes.new(name)
     me.from_pydata([tuple(map(float, v)) for v in V], [], [tuple(map(int, f)) for f in F])
     if uv is not None:
         l = me.uv_layers.new(name="UVMap")
         idx = np.empty(len(me.loops), int)
         me.loops.foreach_get("vertex_index", idx)
         l.data.foreach_set("uv", np.asarray(uv, float)[idx].ravel())
-    o = bpy.data.objects.new(nombre, me)
+    o = bpy.data.objects.new(name, me)
     bpy.context.scene.collection.objects.link(o)
     if uv is not None:
-        o["uv_lista"] = 1
+        o["uv_list"] = 1
     return o
 
 
-def terreno(E, arq, mats, cajas):
-    """Un objeto por clase de suelo, cosidos por los mismos vertices."""
-    T = E["exterior"]["terreno"]
-    X, Y, C = np.array(T["x"]), np.array(T["y"]), np.array(T["clase"])
-    pf = np.array(T["perfil"])
-    alza = np.zeros((len(X), len(Y)))
-    a = np.array(T["alza"])
-    for i, j in ((0, 0), (1, 0), (0, 1), (1, 1)):           # el bordillo levanta sus cuatro esquinas
-        alza[i:i + a.shape[0], j:j + a.shape[1]] = np.maximum(alza[i:i + a.shape[0], j:j + a.shape[1]], a)
+def terrain(E, arch, mats, boxes):
+    """One object per floor category, stitched by the same vertices."""
+    T = E["exterior"]["terrain"]
+    X, Y, C = np.array(T["x"]), np.array(T["y"]), np.array(T["category"])
+    pf = np.array(T["profile"])
+    raise_ = np.zeros((len(X), len(Y)))
+    a = np.array(T["raise_"])
+    for i, j in ((0, 0), (1, 0), (0, 1), (1, 1)):           # the curb lifts its four corners
+        raise_[i:i + a.shape[0], j:j + a.shape[1]] = np.maximum(raise_[i:i + a.shape[0], j:j + a.shape[1]], a)
     GX, GY = np.meshgrid(X, Y, indexing="ij")
-    Z = np.interp(GY, pf[:, 0], pf[:, 1]) + alza
+    Z = np.interp(GY, pf[:, 0], pf[:, 1]) + raise_
     rng = np.random.default_rng(0)
-    tierra = np.zeros_like(Z)
-    for k, n in enumerate(T["clases"]):                     # la tierra y el cesped no son planos del todo
-        if n in ("tierra", "cesped"):
+    soil = np.zeros_like(Z)
+    for k, n in enumerate(T["categories"]):                     # soil and lawn are not completely flat
+        if n in ("soil", "lawn"):
             m = np.zeros_like(Z)
             m[:-1, :-1] = C == k
-            tierra += m * (.05 if n == "tierra" else .025)
-    Z += suave(rng.normal(size=Z.shape), 3) * 3 * suave(tierra, 2) * np.clip(1.2 - GY / 25, 0, 1)
+            soil += m * (.05 if n == "soil" else .025)
+    Z += soft(rng.normal(size=Z.shape), 3) * 3 * soft(soil, 2) * np.clip(1.2 - GY / 25, 0, 1)
     V = np.stack([GX, GY, Z], -1).reshape(-1, 3)
     ny = len(Y)
     I = np.arange(len(X) - 1)[:, None] * ny + np.arange(ny - 1)[None]
     F = np.stack([I, I + ny, I + ny + 1, I + 1], -1)
-    for k, n in enumerate(T["clases"]):
+    for k, n in enumerate(T["categories"]):
         f = F[C == k]
         if not len(f):
             continue
         us, inv = np.unique(f, return_inverse=True)
-        esc = (mats.get(n) or {}).get("escala_m", 2.0)
-        o = _malla(f"suelo_{n}", V[us], inv.reshape(-1, 4), V[us][:, :2] / esc)
+        esc = (mats.get(n) or {}).get("scale_m", 2.0)
+        o = _mesh(f"floor_{n}", V[us], inv.reshape(-1, 4), V[us][:, :2] / esc)
         for p in o.data.polygons:
             p.use_smooth = True
-        arq(o, f"suelo_{n}", n)
-    for i, l in enumerate(E["exterior"]["losas"]):
-        c = [tuple(q) for q in l["contorno"]]
-        arq(pl.losa(c, l["z"] - .04, l["z"] + .035, "losa", .008), f"losa_{i}", "losa")
+        arch(o, f"floor_{n}", n)
+    for i, l in enumerate(E["exterior"]["slabs"]):
+        c = [tuple(q) for q in l["outline"]]
+        arch(pl.slab(c, l["z"] - .04, l["z"] + .035, "slab", .008), f"slab_{i}", "slab")
 
 
 def _local(y):
-    """(a lo largo, hacia dentro, z) -> mundo."""
-    p = y["plano"]
-    if y["cara"] == "frente":
+    """(along, inward, z) -> world."""
+    p = y["flat"]
+    if y["face"] == "front":
         return Matrix.Translation((0, p, 0))
-    if y["cara"] == "mira_der":                             # u -> y, dentro -> -x
+    if y["face"] == "mira_der":                             # u -> y, inward -> -x
         return Matrix(((0, -1, 0, p), (1, 0, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1)))
     return Matrix(((0, 1, 0, p), (1, 0, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1)))
 
 
-def _prisma_techo(u0, u1, d0, d1, zinf, zsup, hueco):
-    """Pieza con el borde de arriba (y opcionalmente el de abajo) inclinado: z por extremos (izq, der)."""
-    V = [(u0, d0, zinf[0]), (u1, d0, zinf[1]), (u1, d1, zinf[1]), (u0, d1, zinf[0]), (u0, d0, zsup[0]), (u1, d0, zsup[1]), (u1, d1, zsup[1]), (u0, d1, zsup[0])]
+def _roof_prism(u0, u1, d0, d1, z_low, z_high, opening):
+    """Piece with the top edge (and optionally the bottom one) sloped: z at the ends (left, right)."""
+    V = [(u0, d0, z_low[0]), (u1, d0, z_low[1]), (u1, d1, z_low[1]), (u0, d1, z_low[0]), (u0, d0, z_high[0]), (u1, d0, z_high[1]), (u1, d1, z_high[1]), (u0, d1, z_high[0])]
     F = [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]
-    o = _malla(hueco, V, F)
-    o.data.materials.append(pl._mat(hueco))
+    o = _mesh(opening, V, F)
+    o.data.materials.append(pl._mat(opening))
     return o
 
 
-def edificios(E, arq, poner, mats, cajas):
-    """Muros partidos alrededor de sus huecos, interior, ventanas y tejado de cada edificio. Los lejanos, con su foto."""
-    for b in E["exterior"]["edificios"]:
-        for k, y in enumerate(b["volumenes"]):
-            M, pf, G = _local(y), np.array(y["perfil"]), .3
-            nom = f"{b['id']}_v{k}"
+def buildings(E, arch, put, mats, boxes):
+    """Walls split around their openings, interior, windows and roof of each building. The far ones, with their photo."""
+    for b in E["exterior"]["buildings"]:
+        for k, y in enumerate(b["volumes"]):
+            M, pf, G = _local(y), np.array(y["profile"]), .3
+            label = f"{b['id']}_v{k}"
             zt = lambda u: float(np.interp(u, pf[:, 0], pf[:, 1]))
             base = y["z0"] if y["z0"] is not None else -1.2
-            hs = [h for h in b["huecos"] if h["vol"] == k]
+            hs = [h for h in b["openings"] if h["vol"] == k]
             if not b["principal"]:
-                _fondo(y, nom, arq, poner, M, base, pf, cajas, mats, f"foto_{b['id']}_{k}")
+                _far(y, label, arch, put, M, base, pf, boxes, mats, f"photo_{b['id']}_{k}")
                 continue
-            segs = y.get("segmentos") or [{"u0": y["u0"], "u1": y["u1"]}]
-            cortes = sorted({round(c, 3) for c in [y["u0"], y["u1"], *pf[:, 0], *[s["u0"] for s in segs], *[c for h in hs for c in (h["u0"], h["u1"])]]
+            segs = y.get("segments") or [{"u0": y["u0"], "u1": y["u1"]}]
+            cuts_ = sorted({round(c, 3) for c in [y["u0"], y["u1"], *pf[:, 0], *[s["u0"] for s in segs], *[c for h in hs for c in (h["u0"], h["u1"])]]
                              if y["u0"] - 1e-3 <= c <= y["u1"] + 1e-3})
-            for i, (a, c) in enumerate(zip(cortes, cortes[1:])):
+            for i, (a, c) in enumerate(zip(cuts_, cuts_[1:])):
                 if c - a < .01:
                     continue
                 cen = (a + c) / 2
                 seg = max(j for j, s in enumerate(segs) if s["u0"] <= cen + 1e-6)
-                mat, z = f"fachada_{k}_{seg}", base
+                mat, z = f"facade_{k}_{seg}", base
                 for n, h in enumerate(sorted((h for h in hs if h["u0"] < cen < h["u1"]), key=lambda h: h["z0"])):
                     if h["z0"] - z > .02:
-                        arq(poner(_prisma_techo(a, c, 0, G, (z, z), (h["z0"], h["z0"]), mat), M), f"{nom}_muro{i}_{n}", mat)
+                        arch(put(_roof_prism(a, c, 0, G, (z, z), (h["z0"], h["z0"]), mat), M), f"{label}_wall{i}_{n}", mat)
                     z = max(z, h["z1"])
-                arq(poner(_prisma_techo(a, c, 0, G, (z, z), (zt(a), zt(c)), mat), M), f"{nom}_muro{i}_t", mat)
-            ult = f"fachada_{k}_{len(segs) - 1}"
-            for lado, (a, c), mat in (("izq", (y["u0"], y["u0"] + G), f"fachada_{k}_0"), ("der", (y["u1"] - G, y["u1"]), ult)):
-                arq(poner(_prisma_techo(a, c, G, y["fondo"], (base, base), (zt(a), zt(c)), mat), M), f"{nom}_{lado}", mat)
-            arq(poner(_prisma_techo(y["u0"], y["u1"], y["fondo"] - .1, y["fondo"], (base, base), (zt(y["u0"]), zt(y["u1"])), ult), M), f"{nom}_atras", ult)
-            # interior: forjados y un tabique, para que el cristal ensene profundidad
+                arch(put(_roof_prism(a, c, 0, G, (z, z), (zt(a), zt(c)), mat), M), f"{label}_wall{i}_t", mat)
+            ult = f"facade_{k}_{len(segs) - 1}"
+            for side, (a, c), mat in (("left_", (y["u0"], y["u0"] + G), f"facade_{k}_0"), ("der", (y["u1"] - G, y["u1"]), ult)):
+                arch(put(_roof_prism(a, c, G, y["back"], (base, base), (zt(a), zt(c)), mat), M), f"{label}_{side}", mat)
+            arch(put(_roof_prism(y["u0"], y["u1"], y["back"] - .1, y["back"], (base, base), (zt(y["u0"]), zt(y["u1"])), ult), M), f"{label}_back", ult)
+            # interior: floor slabs and a partition, so the glass shows depth
             ztmax = float(pf[:, 1].max())
-            if any(h["tipo"] == "ventana" for h in hs):
+            if any(h["kind"] == "window" for h in hs):
                 z = .25
                 while z < ztmax - 1.5:
-                    arq(poner(pl.caja(y["u0"] + G, y["u1"] - G, G, y["fondo"] - .15, z - .25, z, "interior_ed", 0), M), f"{nom}_forjado{z:.0f}", "interior_ed")
-                    z += PLANTA
-                arq(poner(pl.caja(y["u0"] + G, y["u1"] - G, min(5, y["fondo"] - .4), min(5.1, y["fondo"] - .3), base, ztmax - .3, "interior_ed", 0), M), f"{nom}_tabique", "interior_ed")
+                    arch(put(pl.box(y["u0"] + G, y["u1"] - G, G, y["back"] - .15, z - .25, z, "interior_ed", 0), M), f"{label}_slab{z:.0f}", "interior_ed")
+                    z += PLANT
+                arch(put(pl.box(y["u0"] + G, y["u1"] - G, min(5, y["back"] - .4), min(5.1, y["back"] - .3), base, ztmax - .3, "interior_ed", 0), M), f"{label}_partition", "interior_ed")
             for n, h in enumerate(hs):
-                _modulo(h, f"{nom}_{h['tipo']}{n}", arq, poner, M, G, cajas)
-            # tejado: una losa que sigue el perfil y vuela por delante y por los lados
+                _module(h, f"{label}_{h['kind']}{n}", arch, put, M, G, boxes)
+            # roof: a slab that follows the profile and overhangs at the front and the sides
             al, gr = (.9, .28) if y["u1"] - y["u0"] > 6 else (.4, .18)
             P = [(y["u0"] - al, zt(y["u0"])), *[(u, z) for u, z in pf[1:-1]], (y["u1"] + al, zt(y["u1"]))]
             for i, ((a, za), (c, zc)) in enumerate(zip(P, P[1:])):
-                arq(poner(_prisma_techo(a, c, -al, y["fondo"] + .2, (za - .02, zc - .02), (za + gr, zc + gr), "tejado"), M), f"{nom}_tejado{i}", "tejado")
+                arch(put(_roof_prism(a, c, -al, y["back"] + .2, (za - .02, zc - .02), (za + gr, zc + gr), "roof"), M), f"{label}_roof{i}", "roof")
 
 
-def _fondo(y, nom, arq, poner, M, base, pf, cajas, mats, mat):
-    """Edificio lejano: un cajon con la foto de su fachada."""
+def _far(y, label, arch, put, M, base, pf, boxes, mats, mat):
+    """Far building: a box with the photo of its facade."""
     u0, u1, zmin, zmax = y["u0"], y["u1"], 0.0, float(pf[:, 1].max())
     for i, ((a, za), (c, zc)) in enumerate(zip(pf, pf[1:])):
         V = [(a, 0, base), (c, 0, base), (c, 0, zc), (a, 0, za)]
         uv = [((v[0] - u0) / (u1 - u0), (v[2] - zmin) / max(zmax - zmin, .1)) for v in V]
-        arq(poner(_malla("f", V, [(0, 1, 2, 3)], uv), M), f"{nom}_foto{i}", mat if mat in mats else "fondo_ed")
+        arch(put(_mesh("f", V, [(0, 1, 2, 3)], uv), M), f"{label}_photo{i}", mat if mat in mats else "back_bld")
     z = float(pf[:, 1].min())
-    arq(poner(pl.caja(u0, u1, .02, y["fondo"], base, z, "fondo_ed", 0), M), f"{nom}_caja", "fondo_ed")
+    arch(put(pl.box(u0, u1, .02, y["back"], base, z, "back_bld", 0), M), f"{label}_box", "back_bld")
 
 
-def _modulo(h, nom, arq, poner, M, G, cajas):
-    """Ventana, puerta acristalada o porton, a medida del hueco."""
+def _module(h, label, arch, put, M, G, boxes):
+    """Window, glazed door or gate, fitted to the opening."""
     u0, u1, z0, z1 = h["u0"], h["u1"], h["z0"], h["z1"]
-    f, w, alto = .06, u1 - u0, z1 - z0
+    f, w, height = .06, u1 - u0, z1 - z0
 
     def c(a, b, d0, d1, za, zb, mat, n):
-        arq(poner(pl.caja(a, b, d0, d1, za, zb, "a", .004), M), f"{nom}_{n}", mat)
+        arch(put(pl.box(a, b, d0, d1, za, zb, "a", .004), M), f"{label}_{n}", mat)
     for n, (a, b, za, zb) in enumerate(((u0, u0 + f, z0, z1), (u1 - f, u1, z0, z1), (u0 + f, u1 - f, z0, z0 + f), (u0 + f, u1 - f, z1 - f, z1))):
-        c(a, b, -.03, .12, za, zb, "marco_ed", f"marco{n}")
-    if h["tipo"] == "porton":
-        n = max(4, round(alto / .45))
+        c(a, b, -.03, .12, za, zb, "frame_bld", f"frame{n}")
+    if h["kind"] == "gate":
+        n = max(4, round(height / .45))
         for i in range(n):
-            za, zb = z0 + f + i * (alto - 2 * f) / n, z0 + f + (i + 1) * (alto - 2 * f) / n
-            c(u0 + f, u1 - f, .05, .10, za + .008, zb - .008, "porton", f"lama{i}")
-        c(u0 + f, u1 - f, .10, .12, z0 + f, z1 - f, "marco_ed", "fondo")
+            za, zb = z0 + f + i * (height - 2 * f) / n, z0 + f + (i + 1) * (height - 2 * f) / n
+            c(u0 + f, u1 - f, .05, .10, za + .008, zb - .008, "gate", f"slat{i}")
+        c(u0 + f, u1 - f, .10, .12, z0 + f, z1 - f, "frame_bld", "back")
         return
     m = max(1, round(w / 1.15))
     for i in range(1, m):
         x = u0 + i * w / m
-        c(x - .025, x + .025, -.01, .10, z0 + f, z1 - f, "marco_ed", f"montante{i}")
-    if h["tipo"] == "ventana" and alto > 1.2:
-        z = z0 + alto * .3
-        c(u0 + f, u1 - f, 0, .09, z - .02, z + .02, "marco_ed", "travesano")
-    if not cajas:
-        o = arq(poner(pl.caja(u0 + f, u1 - f, .04, .05, z0 + f, z1 - f, "a", 0), M), f"{nom}_vidrio", "vidrio")
+        c(x - .025, x + .025, -.01, .10, z0 + f, z1 - f, "frame_bld", f"mullion{i}")
+    if h["kind"] == "window" and height > 1.2:
+        z = z0 + height * .3
+        c(u0 + f, u1 - f, 0, .09, z - .02, z + .02, "frame_bld", "crossbar")
+    if not boxes:
+        o = arch(put(pl.box(u0 + f, u1 - f, .04, .05, z0 + f, z1 - f, "a", 0), M), f"{label}_glass", "glass")
         o.visible_shadow = False
 
 
-def cielo(S, ext, luz, col_luces):
-    """HDRI de Poly Haven (sin su disco solar) + una luz de sol en la misma direccion."""
-    w = bpy.data.worlds.new("mundo")
+def sky(S, ext, light, col_lights):
+    """Poly Haven HDRI (without its sun disc) + a sun light in the same direction."""
+    w = bpy.data.worlds.new("world_")
     w.use_nodes = True
     nt, L = w.node_tree, w.node_tree.links
     N = nt.nodes
     N.clear()
     out, mix = N.new("ShaderNodeOutputWorld"), N.new("ShaderNodeMixShader")
-    luzb, vis, lp = N.new("ShaderNodeBackground"), N.new("ShaderNodeBackground"), N.new("ShaderNodeLightPath")
-    luzb.name, vis.name = "Background", "Visible"
-    luzb.inputs[1].default_value = luz.get("cielo", 1.0)
-    vis.inputs[1].default_value = luz.get("cielo_visible", 1.0)
+    lightb, vis, lp = N.new("ShaderNodeBackground"), N.new("ShaderNodeBackground"), N.new("ShaderNodeLightPath")
+    lightb.name, vis.name = "Background", "Visible"
+    lightb.inputs[1].default_value = light.get("sky", 1.0)
+    vis.inputs[1].default_value = light.get("visible_sky", 1.0)
     L.new(lp.outputs["Is Camera Ray"], mix.inputs[0])
-    L.new(luzb.outputs[0], mix.inputs[1])
+    L.new(lightb.outputs[0], mix.inputs[1])
     L.new(vis.outputs[0], mix.inputs[2])
     L.new(mix.outputs[0], out.inputs[0])
     h = ext.get("hdri")
     if h:
         tc, mp, im, mn = (N.new(x) for x in ("ShaderNodeTexCoord", "ShaderNodeMapping", "ShaderNodeTexEnvironment", "ShaderNodeVectorMath"))
-        im.image = bpy.data.images.load(h["ruta"], check_existing=True)
-        # el sol de la imagen se gira hasta donde va el de la escena
+        im.image = bpy.data.images.load(h["route"], check_existing=True)
+        # the image's sun is rotated to where the scene's one goes
         W, H = im.image.size
         px = np.empty(W * H * 4, np.float32)
         im.image.pixels.foreach_get(px)
         j, i = np.unravel_index(px.reshape(H, W, 4)[..., :3].sum(-1).argmax(), (H, W))
-        ext["sol_altura"] = math.degrees(((j + .5) / H - .5) * math.pi)
+        ext["sun_elevation"] = math.degrees(((j + .5) / H - .5) * math.pi)
         mp.inputs["Rotation"].default_value[2] = (.5 - (i + .5) / W) * 2 * math.pi - math.radians(ext.get("sol_azimut", -130))
         mn.operation, mn.inputs[1].default_value = "MINIMUM", (6, 6, 6)
         L.new(tc.outputs["Generated"], mp.inputs[0])
         L.new(mp.outputs[0], im.inputs[0])
         L.new(im.outputs[0], mn.inputs[0])
-        L.new(mn.outputs[0], luzb.inputs[0])
-        tinte = N.new("ShaderNodeVectorMath")
-        tinte.operation, tinte.inputs[1].default_value = "MULTIPLY", luz.get("tono_cielo", [1, 1, 1])
-        L.new(mn.outputs[0], tinte.inputs[0])
-        L.new(tinte.outputs[0], vis.inputs[0])
+        L.new(mn.outputs[0], lightb.inputs[0])
+        tint_ = N.new("ShaderNodeVectorMath")
+        tint_.operation, tint_.inputs[1].default_value = "MULTIPLY", light.get("sky_tone", [1, 1, 1])
+        L.new(mn.outputs[0], tint_.inputs[0])
+        L.new(tint_.outputs[0], vis.inputs[0])
     else:
-        for b in (luzb, vis):
+        for b in (lightb, vis):
             b.inputs[0].default_value = (.45, .65, 1, 1)
     S.world = w
-    sol = bpy.data.objects.new("sol", bpy.data.lights.new("sol", "SUN"))
-    az, el = math.radians(ext.get("sol_azimut", -130)), math.radians(ext.get("sol_altura", 48))
-    d = Vector((math.cos(az) * math.cos(el), math.sin(az) * math.cos(el), math.sin(el)))
-    sol.rotation_euler = d.to_track_quat("Z", "Y").to_euler()
-    sol.data.energy, sol.data.angle, sol.data.color = 3.5 * luz.get("sol", 1.0), .02, luz.get("color_ventana", [1, .95, .88])
-    col_luces.objects.link(sol)
-    return luzb.inputs[1]
+    sun = bpy.data.objects.new("sun", bpy.data.lights.new("sun", "SUN"))
+    az, the = math.radians(ext.get("sol_azimut", -130)), math.radians(ext.get("sun_elevation", 48))
+    d = Vector((math.cos(az) * math.cos(the), math.sin(az) * math.cos(the), math.sin(the)))
+    sun.rotation_euler = d.to_track_quat("Z", "Y").to_euler()
+    sun.data.energy, sun.data.angle, sun.data.color = 3.5 * light.get("sun", 1.0), .02, light.get("window_color", [1, .95, .88])
+    col_lights.objects.link(sun)
+    return lightb.inputs[1]

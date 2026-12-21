@@ -2,12 +2,12 @@
 __pycache__/
 *.pyc
 .pytest_cache/
-01_entrada/*/*
-!01_entrada/*/notas.txt
-!01_entrada/.gitkeep
-salida/*
-library/objetos/*
-library/materiales/*
+.ruff_cache/
+01_input/*/*
+!01_input/*/notes.txt
+output/*
+library/objects/*
+library/materials/*
 logs/*
 !**/.gitkeep
 *.safetensors
@@ -16,4 +16,9 @@ logs/*
 config.local.yaml
 *.log
 *.db
-.ruff_cache/
+# Folders of the Spanish version (before 2026-12-21): they stay on disk, never in git
+01_entrada/
+salida/
+library/objetos/
+library/materiales/
+ejemplos/

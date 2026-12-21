@@ -1,0 +1,50 @@
+# Fixed knowledge per object kind. Always used (also with an LLM) to decide route, template and size,
+# and it is the only source with --llm none. To add a kind, add another entry.
+#   words   : names that point to the kind (English, plus Spanish synonyms for Spanish input). The longest match wins
+#   query   : text for SAM 3          max: maximum instances        size: typical [width, depth, height] cm
+#   route   : template | trellis | flat | fabric | window | surface
+#   support : floor | wall | ceiling | on (on top of another object)   unique: each instance is built separately
+#   against_wall: its back touches a wall                             excludes: words that rule the kind out
+window:        {words: [window frame, window, ventana], excludes: [curtain, valance, cortina, sill], query: window, max: 4, route: window, support: wall, size: [120, 12, 130]}
+door:         {words: [doorway, interior door, room door, puerta de entrada], query: interior door, max: 3, route: template, template: door, support: floor, against_wall: true, size: [85, 8, 205], unique: true}
+curtain:        {words: [curtain, valance, drape, cortina, cenefa], query: curtain, max: 8, route: fabric, support: wall, size: [80, 8, 120], unique: true}
+tall_cabinet:   {words: [upper cabinet, wall cabinet, kitchen cabinet, cabinet, cupboard, armario superior, armario alto, gabinete, mueble alto, alacena], excludes: [base cabinet, lower cabinet, floor cabinet, drawer cabinet, file cabinet, filing cabinet, tv cabinet, inferior, bajo], query: kitchen cabinet, max: 24, route: template, template: cabinet, support: wall, against_wall: true, size: [60, 32, 70], unique: true}
+base_cabinet:   {words: [lower cabinet, base cabinet, floor cabinet, drawer cabinet, cajonera, armario inferior, armario bajo, gabinete inferior, gabinete bajo, mueble bajo], query: kitchen base cabinet, max: 12, route: template, template: cabinet, support: floor, against_wall: true, size: [60, 60, 90], unique: true}
+counter:       {words: [countertop, counter top, encimera], query: countertop, max: 4, route: surface, support: wall, size: [120, 60, 4]}
+hood:        {words: [range hood, hood, campana], query: range hood, max: 1, route: template, template: hood, support: wall, against_wall: true, size: [76, 45, 14]}
+stove:           {words: [stove, oven, cooker, estufa, horno, cocina electrica], excludes: [microwave], query: stove, max: 1, route: template, template: stove, support: floor, against_wall: true, size: [76, 65, 115]}
+fridge:         {words: [refrigerator, fridge, nevera, refrigerador, frigorifico], query: refrigerator, max: 1, route: template, template: fridge, support: floor, against_wall: true, size: [76, 72, 168]}
+sink:      {words: [kitchen sink, sink, fregadero, lavabo], query: sink, max: 1, route: trellis, support: 'on', size: [60, 45, 25]}
+microwave:     {words: [microwave, microondas], query: microwave oven, max: 1, route: trellis, support: 'on', size: [50, 38, 30]}
+coffee_table:    {words: [coffee table, side table, nightstand, mesa de centro, mesa auxiliar, mesita de noche, mesita], query: coffee table, max: 3, route: template, template: table, support: floor, size: [90, 55, 45]}
+table:           {words: [dining table, kitchen table, desk, table, mesa, escritorio], excludes: [tablecloth, mantel, lamp, encima], query: dining table, max: 2, route: template, template: table, support: floor, size: [110, 90, 76]}
+stool:       {words: [stool, taburete, banqueta], query: stool, max: 6, route: trellis, support: floor, size: [40, 40, 65]}
+armchair:         {words: [armchair, sillon, butaca], query: armchair, max: 4, route: trellis, support: floor, size: [85, 85, 90]}
+chair:          {words: [chair, silla], query: chair, max: 10, route: trellis, support: floor, size: [45, 52, 85], faces_toward: table}
+sofa:           {words: [sofa, couch], query: sofa, max: 2, route: trellis, support: floor, size: [200, 90, 85]}
+bed:           {words: [bed, cama], excludes: [bedside], query: bed, max: 2, route: trellis, support: floor, size: [160, 205, 100]}
+bookshelf:     {words: [bookshelf, bookcase, shelf, estanteria, librero, estante], query: bookshelf, max: 3, route: template, template: bookshelf, support: floor, against_wall: true, size: [90, 32, 190], unique: true}
+dresser:         {words: [dresser, sideboard, wardrobe, chest of drawers, comoda, aparador, ropero], query: dresser, max: 2, route: template, template: cabinet, support: floor, against_wall: true, size: [110, 48, 85], unique: true}
+tv:      {words: [television, tv screen, televisor], query: television, max: 1, route: trellis, support: 'on', size: [100, 12, 60]}
+rug_mat:       {words: [rug, carpet, alfombra], query: rug, max: 2, route: flat, support: floor, size: [200, 140, 1], unique: true}
+placemat:         {words: [placemat, place mat, mantel individual, mantel, salvamantel, posavasos], query: placemat, max: 10, route: flat, support: 'on', size: [42, 30, 1]}
+vase:        {words: [vase with flowers, flower vase, flower bouquet, vase, flowers, jarron, florero, ramo], query: vase with flowers, max: 3, route: trellis, support: 'on', size: [22, 22, 40]}
+plant:         {words: [potted plant, houseplant, planta, maceta], query: potted plant, max: 6, route: trellis, support: floor, size: [40, 40, 80]}
+sugar_bowl:      {words: [sugar bowl, ceramic jar, azucarer, tarro], query: sugar bowl, max: 3, route: trellis, support: 'on', size: [10, 10, 11]}
+figurine:         {words: [rooster, figurine, salt shaker, pepper shaker, shaker, statue, gallo, salero, pimentero, figura], query: figurine, max: 6, route: trellis, support: 'on', size: [6, 6, 9]}
+ceiling_lamp:  {words: [pendant lamp, ceiling lamp, chandelier, lampara de techo, lampara colgante], query: pendant lamp, max: 4, route: trellis, support: ceiling, size: [40, 40, 45]}
+lamp:        {words: [table lamp, floor lamp, lamp, lampara de mesa, lampara de pie, lampara], query: lamp, max: 4, route: trellis, support: 'on', size: [30, 30, 50]}
+picture:         {words: [picture frame, painting, poster, wall art, cuadro], query: framed picture, max: 8, route: flat, support: wall, size: [50, 3, 40], unique: true}
+clock:          {words: [wall clock, reloj], query: wall clock, max: 1, route: trellis, support: wall, size: [30, 5, 30]}
+mirror:         {words: [mirror, espejo], query: mirror, max: 2, route: flat, support: wall, size: [60, 3, 80], unique: true}
+outlet:        {words: [wall outlet, outlet, power socket, light switch, enchufe, tomacorriente, interruptor], query: electrical outlet, max: 4, route: template, template: outlet, support: wall, against_wall: true, size: [7, 1, 11.5]}
+bottle:        {words: [bottle, botella], query: bottle, max: 8, route: trellis, support: 'on', size: [8, 8, 28]}
+barrel:         {words: [barrel, barril], query: barrel, max: 6, route: trellis, support: floor, size: [60, 60, 90]}
+box:           {words: [crate, wooden box, cardboard box], query: crate, max: 8, route: trellis, support: floor, size: [50, 40, 40]}
+mug:           {words: [mug, teacup, taza], query: mug, max: 6, route: trellis, support: 'on', size: [11, 8, 9]}
+bowl:         {words: [fruit bowl, bowl, cuenco, frutero], query: fruit bowl, max: 4, route: trellis, support: 'on', size: [26, 26, 12]}
+kettle:         {words: [kettle, teapot, coffee pot, tetera, cafetera], query: kettle, max: 2, route: trellis, support: 'on', size: [22, 18, 22]}
+cushion:          {words: [cushion, pillow, cojin, almohada], query: pillow, max: 6, route: trellis, support: 'on', size: [45, 18, 45]}
+floor:          {words: [floor, flooring, floor tile, suelo, piso], excludes: [lamp], query: floor, max: 1, route: surface, support: floor, size: [400, 400, 1]}
+ceiling:          {words: [ceiling, techo], excludes: [lamp, fan], query: ceiling, max: 1, route: surface, support: ceiling, size: [400, 400, 1]}
+wall:          {words: [baseboard, skirting, zocalo, wall, pared], excludes: [outlet, clock, cabinet, art], query: wall, max: 5, route: surface, support: floor, size: [400, 10, 244]}
