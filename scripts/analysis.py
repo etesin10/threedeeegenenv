@@ -157,12 +157,12 @@ def analyze(brain, images: list[Path], folder: Path, log, text_only: bool = Fals
             o["mention"] = 1 if o["kind"] in ms else -1 if ms and text_only else 0
         if ms:
             log("  the text names: " + ", ".join(sorted(ms)))
-    hay = {o["kind"] for o in objects}
-    if source == "llm" and hay & {"stove", "fridge"} and hay & {"tall_cabinet", "base_cabinet"}:
-        for t in {"tall_cabinet", "base_cabinet"} - hay:   # the LLM tends to merge tall and low ones: both are searched and the height decides
+    present = {o["kind"] for o in objects}
+    if source == "llm" and present & {"stove", "fridge"} and present & {"tall_cabinet", "base_cabinet"}:
+        for t in {"tall_cabinet", "base_cabinet"} - present:   # the LLM tends to merge tall and low ones: both are searched and the height decides
             objects.append(_input(t, t, CATALOG[t]["query"], {}) | {"max": CATALOG[t]["max"]})
     for t in ARCHITECTURE:
-        if t not in hay:
+        if t not in present:
             objects.append(_input(t, t, CATALOG[t]["query"], {}) | {"max": CATALOG[t]["max"]})
     return {"source": source, "description": (r or {}).get("description", ""), "ambience": (r or {}).get("ambience", ""), "place": str((r or {}).get("place") or "").lower(),
             "llm_list": [{k: str(o.get(k) or "") for k in ("name", "query", "description")} for o in (r or {}).get("objects") or [] if isinstance(o, dict)] if source == "llm" else [],

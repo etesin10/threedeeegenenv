@@ -1,79 +1,80 @@
-# Arquitectura
+# Architecture
 
-## Las etapas
-`scripts/escena.py` es un grafo de LangGraph. Cada etapa deja su resultado en disco, así que se puede parar, retocar y seguir.
+## The stages
+`scripts/scene.py` is a LangGraph graph. Each stage leaves its result on disk, so it can be stopped, touched up and resumed.
 
 ```mermaid
 flowchart LR
-    E["Foto o texto"] --> P["preparar"]
-    P --> A["analizar"]
-    A --> M["medir"]
-    M --> Q["maqueta"]
-    Q --> O["objetos"]
-    O --> T["materiales"]
-    T --> N["ensamblar"]
-    N --> R{"revisar"}
-    R -->|"hay algo que corregir (2 rondas como mucho)"| N
-    R -->|"bien"| X["exportar"]
-    X --> S[".blend, .glb, .fbx y Unreal"]
+    E["Photo or text"] --> P["prepare"]
+    P --> A["analyze"]
+    A --> M["measure"]
+    M --> Q["blockout"]
+    Q --> O["objects"]
+    O --> T["materials"]
+    T --> N["assemble"]
+    N --> R{"review"}
+    R -->|"something to fix (2 rounds at most)"| N
+    R -->|"fine"| X["export"]
+    X --> S[".blend, .glb, .fbx and Unreal"]
 ```
 
-| Etapa | Usa | Deja en `salida/<nombre>/trabajo/` |
+| Stage | Uses | Leaves in `output/<name>/work/` |
 |---|---|---|
-| preparar | FLUX.2 si solo hay texto | `referencia.png`, `entrada.json` |
-| analizar | LLM, `objetos.json` o catálogo | `analisis.json` |
-| medir | SAM 3.1, MoGe-2 | `mascaras/`, `puntos.npz`, `escena.json` |
-| maqueta | Blender | `maqueta.png` |
-| objetos | Blender, FLUX.2, TRELLIS.2 | `referencias/`; los modelos van a `salida/<nombre>/objetos/` |
-| materiales | Poly Haven, FLUX.2 | Texturas en `objetos/arquitectura/` |
-| ensamblar | Blender | `control.png`, `ids.png`, `luces.npz` |
-| revisar | LLM o reglas | Correcciones en `escena.json` |
-| exportar | Blender | La escena final, en `salida/<nombre>/` |
+| prepare | FLUX.2 if there is only text | `reference.png`, `input.json` |
+| analyze | LLM, `objects.json` or catalog | `analysis.json` |
+| measure | SAM 3.1, MoGe-2 | `masks/`, `points.npz`, `scene.json` |
+| blockout | Blender | `blockout.png` |
+| objects | Blender, FLUX.2, TRELLIS.2 | `references/`; the models go to `output/<name>/objects/` |
+| materials | Poly Haven, FLUX.2 | Textures in `objects/architecture/` |
+| assemble | Blender | `control.png`, `ids.png`, `lights.npz` |
+| review | LLM or rules | Corrections in `scene.json` |
+| export | Blender | The final scene, in `output/<name>/` |
 
-`trabajo/escena.json` es la pieza central: posición en metros, giro en radianes y medidas de cada objeto. Todo lo demás se construye a partir de él.
+`work/scene.json` is the central piece: position in meters, rotation in radians and size of each object. Everything else is built from it.
 
-**Decisiones de fondo**
-- La geometría se mide; nunca la inventa el LLM. Por eso funciona con `--llm ninguno`.
-- Si algo falla hay plan B: plantilla, TRELLIS.2 y, en último caso, una caja con el color del objeto.
-- El LLM y ComfyUI no están a la vez en memoria, y solo corre una escena a la vez (`logs/en_marcha.lock`).
-- Los modelos generados se guardan en `library/objetos` y se reutilizan.
+**Core decisions**
+- Geometry is measured; the LLM never invents it. That is why it works with `--llm none`.
+- If something fails there is a plan B: template, TRELLIS.2 and, as a last resort, a box with the object's color.
+- The LLM and ComfyUI are never in memory at the same time, and only one scene runs at a time (`logs/running.lock`).
+- Generated models are saved in `library/objects` and reused.
 
-## La API
-Es una capa por fuera: lanza `escena.py` por línea de comandos y lee lo que deja en disco. El flujo completo, con pausas y apagado, está en [api.md](api.md#flujo).
+## The API
+It is a layer outside: it launches `scene.py` from the command line and reads what it leaves on disk. The full flow, with pauses and shutdown, is in [api.md](api.md#flow).
 
 ```mermaid
 flowchart LR
-    C["Tu programa"] <-->|"HTTP en 127.0.0.1"| A["api.py"]
-    A <--> Q[("Cola SQLite: api_cola.py")]
-    Q -->|"lanza y vigila: api_procesos.py"| P["escena.py"]
-    P --> S["salida/nombre"]
+    C["Your program"] <-->|"HTTP on 127.0.0.1"| A["api.py"]
+    A <--> Q[("SQLite queue: api_queue.py")]
+    Q -->|"launches and watches: api_processes.py"| P["scene.py"]
+    P --> S["output/name"]
     S --> A
 ```
 
-## Archivos
-| Archivo | Qué hace |
+## Files
+| File | What it does |
 |---|---|
-| `scripts/escena.py` | Línea de comandos, grafo y etapas |
-| `scripts/comun.py` | Rutas, configuración, registro, llamada a Blender y cerrojo |
-| `scripts/analisis.py`, `catalogo.yaml` | Qué objetos hay y cómo se trata cada tipo |
-| `scripts/vision.py`, `geometria.py` | SAM 3.1 y MoGe-2; cámara, suelo, paredes y ajuste de pose |
-| `scripts/disposicion.py` | Interiores: de máscaras a objetos con medidas |
-| `scripts/exterior.py` | Exteriores: terreno, fachadas, plantas y coches |
-| `scripts/objetos.py` | Referencias limpias, TRELLIS.2, biblioteca y modelos escritos por el LLM |
-| `scripts/materiales.py`, `comparar.py` | Texturas y color; igualar la luz con la foto |
-| `scripts/cerebro.py` | Proveedores de LLM y memoria de LM Studio |
-| `scripts/comfy_client.py`, `workflows.py`, `checks.py` | Cliente de ComfyUI, sus grafos y controles de calidad |
-| `scripts/puente_mcp.py` | Ejecuta los scripts en el Blender abierto |
-| `scripts/api.py`, `api_cola.py`, `api_procesos.py` | API, cola y corte limpio |
-| `scripts/descargar_modelos.py`, `comprobar_equipo.py` | Instalación |
-| `scripts/unreal_importar.py` | Se copia a cada escena para importarla en Unreal |
-| `scripts/blender/plantillas.py`, `naturaleza.py` | Muebles y plantas paramétricos |
-| `scripts/blender/construir_objeto.py`, `limpiar_malla.py` | Construir una plantilla; limpiar lo que sale de TRELLIS.2 |
-| `scripts/blender/montar_escena.py`, `exterior_bl.py` | Montaje, luces, render y exportación |
-| `scripts/blender/pulir.py`, `tenir.py`, `pintar.py`, `util.py` | Cromo y vidrio, color, pintura de coches y utilidades |
-| `tests/` | Pruebas sin GPU ni red: `scripts\py.cmd -m pytest -q` |
+| `scripts/scene.py` | Command line, graph and stages |
+| `scripts/common.py` | Paths, configuration, logging, Blender calls and the run lock |
+| `scripts/analysis.py`, `catalog.yaml` | Which objects there are and how each kind is handled |
+| `scripts/vision.py`, `geometry.py` | SAM 3.1 and MoGe-2; camera, floor, walls and pose fitting |
+| `scripts/layout.py` | Interiors: from masks to objects with sizes |
+| `scripts/exterior.py` | Exteriors: terrain, facades, plants and cars |
+| `scripts/objects.py` | Clean references, TRELLIS.2, library and models written by the LLM |
+| `scripts/materials.py`, `compare.py` | Textures and color; matching the light to the photo |
+| `scripts/brain.py` | LLM providers and LM Studio memory |
+| `scripts/comfy_client.py`, `workflows.py`, `checks.py` | ComfyUI client, its graphs and quality checks |
+| `scripts/mcp_bridge.py` | Runs the scripts in the open Blender |
+| `scripts/api.py`, `api_queue.py`, `api_processes.py` | API, queue and clean cut |
+| `scripts/download_models.py`, `check_setup.py` | Installation |
+| `scripts/unreal_import.py` | Copied into each scene to import it into Unreal |
+| `scripts/legacy_names.py`, `migrate_legacy.py` | Names of the Spanish version, and copying its scenes to this layout ([migration.md](migration.md)) |
+| `scripts/blender/templates.py`, `nature.py` | Parametric furniture and plants |
+| `scripts/blender/build_object.py`, `clean_mesh.py` | Building a template; cleaning what comes out of TRELLIS.2 |
+| `scripts/blender/assemble_scene.py`, `exterior_bl.py` | Assembly, lights, render and export |
+| `scripts/blender/polish.py`, `tint.py`, `paint.py`, `util.py` | Chrome and glass, color, car paint and utilities |
+| `tests/` | Tests without GPU or network: `scripts\py.cmd -m pytest -q` |
 
-## Ampliar
-- **Un mueble nuevo**: entrada en `scripts/catalogo.yaml` y, si es de formas rectas, una función en `scripts/blender/plantillas.py`.
-- **Otro LLM**: una entrada en `config.yaml`, sin tocar código.
-- **Otra etapa**: función en `escena.py`, en `ETAPAS` y en `construir_grafo`; actualiza también `ETAPAS` en `api_cola.py` (hay una prueba que lo vigila).
+## Extending
+- **A new piece of furniture**: an entry in `scripts/catalog.yaml` and, if it has straight shapes, a function in `scripts/blender/templates.py`.
+- **Another LLM**: an entry in `config.yaml`, without touching code.
+- **Another stage**: a function in `scene.py`, in `STAGES` and in `build_graph`; also update `STAGES` in `api_queue.py` (a test watches it).

@@ -120,7 +120,7 @@ def _assign(dets: list[dict], objects: list[dict], strict: bool = False) -> list
 
 def _edge(b, W, H, m=3):
     """Which sides of the frame a box touches: the object may be cut off there."""
-    return {"left_": b[0] <= m, "der": b[2] >= W - m, "arr": b[1] <= m, "aba": b[3] >= H - m}
+    return {"left": b[0] <= m, "right": b[2] >= W - m, "top": b[1] <= m, "bottom": b[3] >= H - m}
 
 
 def _wall_of(m, c) -> str | None:
@@ -189,12 +189,12 @@ def _against_wall(d, m, c) -> dict | None:
     a, b = np.percentile(q[:, j], [1, 99]) if len(q) > 200 else (lo[j], hi[j])
     edge = _edge(d["bbox"], c["W"], c["H"])
     if b - a < tip[0] * 0.8:                       # cut off by the frame: complete outward
-        if edge["der"]:
+        if edge["right"]:
             a, b = (a, a + tip[0]) if k != "right" else (b - tip[0], b)
-        elif edge["left_"]:
+        elif edge["left"]:
             a, b = (b - tip[0], b) if k != "right" else (a, a + tip[0])
     z0, z1 = (0.0 if o["support"] == "floor" else float(lo[2])), float(hi[2])
-    if edge["arr"]:
+    if edge["top"]:
         z1 = max(z1, z0 + tip[2])
     return on_wall(k, a, b, z0, z1, back, pw)
 
@@ -252,7 +252,7 @@ def _free_box(d, m, c) -> dict | None:
             r = {"pos": [float(cen[0]), float(cen[1]), 0.0], "rot": g, "size": [w, f, float(np.median(p[:, 2]))]}
             if re.search(r"\b(round|circular|redond[ao])\b", o.get("description") or "", re.I) or _is_round(m, p[:, :2], c, r["size"][2]):
                 cen, add, _ = _circle(m, c, r["size"][2])
-                r.update(pos=[*cen, 0.0], rot=0.0, size=[add, add, r["size"][2]], params={"round_": True})
+                r.update(pos=[*cen, 0.0], rot=0.0, size=[add, add, r["size"][2]], params={"round": True})
             return r
     extra = {}
     if o["kind"] == "plant" and lo[2] > .45 and _base_height(m, c) > .35:      # on a sill or a ledge, not on the floor
@@ -496,7 +496,7 @@ def _windows_and_fabrics(e):
         w = max(t["size"][0] for t in lat)
         for t, side in zip(lat, (0, 1)):           # symmetric pair: complete the cropped one outward
             a, b = _lim(t, j)
-            if b - a < w - 0.02 and (t["cut_off"]["left_"] or t["cut_off"]["der"]):
+            if b - a < w - 0.02 and (t["cut_off"]["left"] or t["cut_off"]["right"]):
                 _set_limit(t, j, *((b - w, b) if side == 0 else (a, a + w)))
         v["a"], v["b"] = min(v["a"], _lim(lat[0], j)[0] + 0.08), max(v["b"], _lim(lat[1], j)[1] - 0.12)
         for t in tall:

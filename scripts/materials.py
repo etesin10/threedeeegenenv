@@ -22,12 +22,12 @@ FAMILIES = {
     "wood": (["oak_veneer_02", "oak_veneer_03", "fine_grained_wood"], 0.9, .42, 0, False),
     "wood_floor": (["laminate_floor_02", "laminate_floor_03"], 1.6, .5, 0, False),
     "plaster": (["plastered_wall_04", "plastered_wall_02"], 2.0, .85, 0, False),
-    "vinyl_": (["old_linoleum_flooring_01", "linoleum_brown"], 1.5, .45, 0, False),
+    "vinyl": (["old_linoleum_flooring_01", "linoleum_brown"], 1.5, .45, 0, False),
     "floor_tile": (["floor_tiles_06", "interior_tiles"], 1.6, .35, 0, False),
     "rug_mat": (["dirty_carpet", "fabric_pattern_05"], 1.5, .95, 0, False),
     "concrete": (["concrete_floor_worn_001", "rough_concrete"], 2.0, .8, 0, False),
     "brick": (["red_brick_03", "brick_wall_04"], 2.0, .85, 0, False),
-    "asphalt_": (["clean_asphalt", "asphalt_04"], 3.0, .92, 0, False),
+    "asphalt": (["clean_asphalt", "asphalt_04"], 3.0, .92, 0, False),
     "lawn": (["leafy_grass", "sparse_grass"], 1.6, .95, 0, False),
     "soil": (["farm_soil", "brown_mud_03"], 1.8, .95, 0, False),
     "sidewalk": (["concrete_floor_worn_001", "rough_concrete"], 2.0, .85, 0, False),
@@ -35,9 +35,9 @@ FAMILIES = {
     "rock": (["rock_boulder_dry", "rock_face_03"], 1.2, .9, 0, False),
     "boards": (["weathered_brown_planks", "brown_planks_03"], 1.8, .8, 0, False),
 }
-WORDS = [("wood_floor", ("wood floor", "parquet", "laminate floor", "hardwood", "plank")), ("vinyl_", ("vinyl", "linoleum", "vinyl_", "linoleum_")),
-            ("floor_tile", ("tile", "ceramic", "floor_tile", "tile")), ("rug_mat", ("carpet", "carpet_")), ("concrete", ("concrete", "cement", "concrete")),
-            ("brick", ("brick", "brick")), ("wood", ("wood", "oak", "walnut", "pine", "wood", "oak")), ("plaster", ("plaster", "paint", "drywall", "plaster", "paint"))]
+WORDS = [("wood_floor", ("wood floor", "parquet", "laminate floor", "hardwood", "plank")), ("vinyl", ("vinyl", "linoleum", "vinilo", "linoleo")),
+            ("floor_tile", ("tile", "ceramic", "baldosa", "azulejo")), ("rug_mat", ("carpet", "moqueta")), ("concrete", ("concrete", "cement", "hormigon")),
+            ("brick", ("brick", "ladrillo")), ("wood", ("wood", "oak", "walnut", "pine", "madera", "roble")), ("plaster", ("plaster", "paint", "drywall", "yeso", "pintura"))]
 
 
 def family_of(text: str, default_: str | None = None) -> str | None:
@@ -322,7 +322,7 @@ CHROME = {"color": [.82, .82, .83], "metal": 1.0, "rough": .14}
 BLACK = {"color": [.045, .042, .04], "rough": .32}
 SPINES = ([.48, .13, .11], [.12, .20, .32], [.08, .08, .09], [.85, .80, .68], [.20, .34, .24], [.78, .58, .20])   # books
 BRONZE = {"color": [.20, .15, .11], "metal": .9, "rough": .42}
-METALLIC = ("chrome", "metal", "steel", "chrome", "dinette", "steel")
+METALLIC = ("chrome", "metal", "steel", "cromo", "dinette", "acero")   # cromo, acero: Spanish descriptions
 
 
 def for_object(o: dict, img: np.ndarray, bib: Library, target: Path, scene_colors: dict) -> tuple[dict, dict]:
@@ -337,12 +337,12 @@ def for_object(o: dict, img: np.ndarray, bib: Library, target: Path, scene_color
     desc, pl = o.get("description", "").lower(), o["template"]
     if pl in ("cabinet", "bookshelf", "door"):
         fam = family_of(desc, "wood")
-        painted = any(x in desc for x in ("white", "painted", "white", "paint_")) and "wood" not in desc and "oak" not in desc
+        painted = any(x in desc for x in ("white", "painted", "blanco", "pintad")) and "wood" not in desc and "oak" not in desc
         mad = {"color": c, "rough": .45} if painted or fam not in ("wood",) else bib.family("wood", c, target)
         # the texture grain runs along U; on doors it goes vertical
         mat = {"body": mad, "front": {**mad, "rotate": not mad.get("rotate", False)}, "frame": mad, "handle": BRONZE,
                "baseboard": BLACK, "counter": {"color": scene_colors.get("counter", [.62, .42, .32]), "rough": .38}, "metal": CHROME}
-        if pl == "bookshelf" and any(x in desc for x in ("book", "book")) and "empty" not in desc:
+        if pl == "bookshelf" and any(x in desc for x in ("book", "libro")) and "empty" not in desc:
             mat |= {f"book{i}": {"color": x, "rough": .7} for i, x in enumerate(SPINES)}
             return mat, {"books": True}
         return mat, {}

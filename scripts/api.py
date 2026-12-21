@@ -52,7 +52,7 @@ class State(str, Enum):
     interrupted = "interrupted"
 
 
-class Revision(str, Enum):
+class ReviewMode(str, Enum):
     """`pauses` stops the scene at blockout, objects and review until asked to go on."""
     never = "never"
     pauses = "pauses"
@@ -68,7 +68,7 @@ class BlenderMode(str, Enum):
 class Options(BaseModel):
     """How the job runs, already validated."""
     llm: str
-    review_mode: Revision = Revision.never
+    review_mode: ReviewMode = ReviewMode.never
     blender: BlenderMode = BlenderMode.auto
 
 
@@ -94,7 +94,7 @@ class Job(BaseModel):
 
 class FileInfo(BaseModel):
     """A result file and the address to download it."""
-    route: str
+    path: str
     bytes: int
     url: str
 
@@ -228,7 +228,7 @@ def create_app(job_queue: JobQueue | None = None, cfg: dict | None = None) -> Fa
 
     def find(id: str) -> dict:
         """The job with that id, or error 404."""
-        t = job_queue.ver(id)
+        t = job_queue.get(id)
         if not t:
             raise HTTPException(404, f"there is no job '{id}'")
         return t
@@ -237,7 +237,7 @@ def create_app(job_queue: JobQueue | None = None, cfg: dict | None = None) -> Fa
         """Database row + pipeline report -> public answer."""
         i = job_queue.report(t) if t["status"] != "queued" else {}
         u = f"/scenes/{t['id']}"
-        links = {"status": u, "run_log": f"{u}/log"}
+        links = {"status": u, "log": f"{u}/log"}
         if t["status"] in WITH_FILES:
             links["result"] = f"{u}/result"
         if t["status"] == "paused":
@@ -262,7 +262,7 @@ def create_app(job_queue: JobQueue | None = None, cfg: dict | None = None) -> Fa
         notes: Annotated[str | None, Form(max_length=4000, description="Optional. Style or scale hints for the LLM")] = None,
         llm: Annotated[str | None, Form(description="lmstudio, none or another provider in config.yaml. By default, the one in config.yaml")] = None,
         allow_paid: Annotated[bool, Form(description="Required for paid providers")] = False,
-        review_mode: Annotated[Revision, Form(description="pauses: stops at blockout, objects and review until you call /resume")] = Revision.never,
+        review_mode: Annotated[ReviewMode, Form(description="pauses: stops at blockout, objects and review until you call /resume")] = ReviewMode.never,
         blender: Annotated[BlenderMode, Form(description="auto: in your open Blender if possible; headless: always without a window")] = BlenderMode.auto,
     ):
         """Saves the input, queues it and answers right away with the id. The scene is generated afterwards."""
@@ -363,15 +363,15 @@ def create_app(job_queue: JobQueue | None = None, cfg: dict | None = None) -> Fa
         """List of files with their size and download address."""
         t, fs = deliverables(id)
         return Result(id=id, name=t["name"], status=t["status"], folder=str(job_queue.output / t["name"]),
-                         files=[FileInfo(route=r, bytes=p.stat().st_size, url=f"/scenes/{id}/result/{quote(r)}") for r, p in fs.items()])
+                         files=[FileInfo(path=r, bytes=p.stat().st_size, url=f"/scenes/{id}/result/{quote(r)}") for r, p in fs.items()])
 
-    @app.get("/scenes/{id}/result/{route:path}", tags=["result"], summary="Download a file", response_class=FileResponse,
+    @app.get("/scenes/{id}/result/{path:path}", tags=["result"], summary="Download a file", response_class=FileResponse,
              responses=_errors(e404="Does not exist", e409="It has not finished yet"))
-    def download(id: str, route: str):
+    def download(id: str, path: str):
         """A file from the /result list."""
-        p = deliverables(id)[1].get(route)                # only what is in the list: there are no paths to escape
+        p = deliverables(id)[1].get(path)                # only what is in the list: there are no paths to escape
         if not p:
-            raise HTTPException(404, f"'{route}' is not in the result")
+            raise HTTPException(404, f"'{path}' is not in the result")
         return FileResponse(p, filename=p.name)
 
     @app.get("/health", response_model=Health, tags=["service"], summary="What is available on this PC")
@@ -427,7 +427,7 @@ def main() -> int:
     """Command line: starts the server, or stops it with --stop."""
     import uvicorn
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--port", type=int, default=int(os.environ.get("ESCENAS3D_API_PORT", 8765)))
+    ap.add_argument("--port", type=int, default=int(os.environ.get("ESCENAS3D_API_PORT") or os.environ.get("ESCENAS3D_API_PUERTO") or 8765))
     ap.add_argument("--stop", action="store_true", help="shuts down the API open on that port")
     argv, old = legacy_names.upgrade_argv(sys.argv[1:])
     if old:

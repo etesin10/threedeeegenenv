@@ -92,10 +92,10 @@ def test_from_photo_to_result(e):
         assert t["status"] == "done" and t["score"] == 8 and t["stages_done"] == {"prepare": .1}
         assert {p.name for p in (e.root / "input/retro_kitchen").iterdir()} == {"reference.png", "notes.txt"}
         res = c.get(t["links"]["result"]).json()
-        assert {a["route"] for a in res["files"]} == {"scene.blend", "report.json", "objects/chair/SM_chair.fbx"}
+        assert {a["path"] for a in res["files"]} == {"scene.blend", "report.json", "objects/chair/SM_chair.fbx"}
         assert all(c.get(a["url"]).status_code == 200 for a in res["files"])
         assert c.get(t["links"]["result"] + "/scene.blend").content == b"blend"
-        assert "== measure" in c.get(t["links"]["run_log"]).text
+        assert "== measure" in c.get(t["links"]["log"]).text
         assert "--scene retro_kitchen --llm none --review-mode never --blender auto" in (e.root / "order.txt").read_text()
 
 
@@ -277,7 +277,7 @@ def test_openapi_publishes_the_contract(e):
     with e.client() as c:
         s = c.get("/openapi.json").json()
         assert set(s["paths"]) == {"/scenes", "/scenes/{id}", "/scenes/{id}/resume", "/scenes/{id}/log", "/scenes/{id}/retry", "/shutdown",
-                                   "/scenes/{id}/result", "/scenes/{id}/result/{route}", "/health"}
+                                   "/scenes/{id}/result", "/scenes/{id}/result/{path}", "/health"}
 
 
 def test_health_does_not_accept_a_missing_blender(e):

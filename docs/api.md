@@ -1,87 +1,87 @@
-# API local
+# Local API
 
-Una capa por fuera del pipeline: recibe la foto o el texto, encola y llama a `scripts/escena.py`. No cambia ninguna etapa, y
-`Escena.cmd` sigue funcionando igual.
+A layer outside the pipeline: it receives the photo or the text, queues it and calls `scripts/scene.py`. It does not change any stage, and
+`Scene.cmd` keeps working the same.
 
-## Arrancar
-Doble clic en `Iniciar-API.cmd`. Contrato y formulario de prueba: http://127.0.0.1:8765/docs
+## Starting it
+Double-click `Start-API.cmd`. Contract and test form: http://127.0.0.1:8765/docs
 
-Otro puerto: `Iniciar-API.cmd --puerto 8770`, o la variable `ESCENAS3D_API_PUERTO`. Solo escucha en 127.0.0.1: no se llega desde otros equipos.
-No tiene clave, así que cualquier programa de este PC puede usarla.
+Another port: `Start-API.cmd --port 8770`, or the `ESCENAS3D_API_PORT` variable. It only listens on 127.0.0.1: other PCs cannot reach it.
+It has no key, so any program on this PC can use it.
 
-## Apagar
-Tres formas, todas equivalentes: **Ctrl+C** en la ventana de la API (si Windows pregunta por el archivo por lotes, responde S), **cerrar esa ventana**,
-o doble clic en **`Detener-API.cmd`** (desde un programa, `POST /apagar`). En otro puerto: `Detener-API.cmd --puerto 8770`.
+## Shutting it down
+Three ways, all equivalent: **Ctrl+C** in the API window (if Windows asks about the batch job, answer Y), **closing that window**,
+or double-clicking **`Stop-API.cmd`** (from a program, `POST /shutdown`). On another port: `Stop-API.cmd --port 8770`.
 
-Si hay una escena en marcha:
-- Se corta entera: el pipeline, el Blender sin interfaz y su trabajo en ComfyUI. ComfyUI y tu Blender siguen abiertos.
-- Queda como `interrumpido` y **no vuelve a empezar sola**. `POST /escenas/{id}/reintentar` la sigue desde su última etapa completa.
-- Un proceso oculto devuelve a LM Studio el modelo que tenía. Tarda de 1 a 4 minutos más; su registro es `logs/api/limpieza.log`.
-- Lo que estaba en cola se conserva y continúa al abrir la API de nuevo.
+If a scene is running:
+- It is cut entirely: the pipeline, the headless Blender and its job in ComfyUI. ComfyUI and your Blender stay open.
+- It stays as `interrupted` and **does not start again by itself**. `POST /scenes/{id}/retry` continues it from its last complete stage.
+- A hidden process gives LM Studio back the model it had. It takes 1 to 4 more minutes; its log is `logs/api/cleanup.log`.
+- What was queued is kept and continues when the API is opened again.
 
-Si la API muere de golpe (Administrador de tareas), Windows corta también la escena; el resto de la limpieza se hace al volver a abrirla.
+If the API dies suddenly (Task Manager), Windows cuts the scene too; the rest of the cleanup is done when it is opened again.
 
-## Flujo
+## Flow
 ```mermaid
 flowchart TD
-    A["Tu programa"] -->|"POST /escenas: foto o texto"| B{"¿Cumple el contrato?"}
-    B -->|"no"| C["413, 422 o 409 con el motivo"]
-    B -->|"sí"| D["Guarda la entrada en 01_entrada/nombre"]
-    D --> E[("Cola en logs/api/cola.db")]
-    E -->|"202 con el id"| A
-    E --> F{"¿Hay otra escena en marcha?"}
-    F -->|"sí: espera"| F
-    F -->|"no"| G["Lanza scripts/escena.py"]
-    G --> H["preparar, analizar, medir, maqueta, objetos, materiales, ensamblar, revisar, exportar"]
-    H -->|"pausa (revision=pausas)"| P["pausado"]
-    P -->|"POST /escenas/id/continuar"| E
-    H -->|"falla"| X["error, con su motivo"]
-    H -->|"se apaga la API"| K["interrumpido"]
-    X -->|"POST /escenas/id/reintentar"| E
-    K -->|"POST /escenas/id/reintentar"| E
-    H -->|"acaba"| S["terminado: salida/nombre"]
-    A -.->|"GET /escenas/id, cada 10 s"| I["Estado, etapa y tiempos"]
-    S --> R["GET /escenas/id/resultado"]
-    R -->|"lista y descarga"| A
+    A["Your program"] -->|"POST /scenes: photo or text"| B{"Does it meet the contract?"}
+    B -->|"no"| C["413, 422 or 409 with the reason"]
+    B -->|"yes"| D["Saves the input in 01_input/name"]
+    D --> E[("Queue in logs/api/queue.db")]
+    E -->|"202 with the id"| A
+    E --> F{"Is another scene running?"}
+    F -->|"yes: wait"| F
+    F -->|"no"| G["Launches scripts/scene.py"]
+    G --> H["prepare, analyze, measure, blockout, objects, materials, assemble, review, export"]
+    H -->|"pause (review_mode=pauses)"| P["paused"]
+    P -->|"POST /scenes/id/resume"| E
+    H -->|"fails"| X["error, with its reason"]
+    H -->|"the API shuts down"| K["interrupted"]
+    X -->|"POST /scenes/id/retry"| E
+    K -->|"POST /scenes/id/retry"| E
+    H -->|"ends"| S["done: output/name"]
+    A -.->|"GET /scenes/id, every 10 s"| I["Status, stage and times"]
+    S --> R["GET /scenes/id/result"]
+    R -->|"list and download"| A
 ```
 
-## Llamadas
-| Llamada | Qué hace |
+## Calls
+| Call | What it does |
 |---|---|
-| `POST /escenas` | Envía fotos o texto. Devuelve 202 con el `id` |
-| `GET /escenas` | Últimos trabajos |
-| `GET /escenas/{id}` | Estado, etapa, tiempos, nota y errores |
-| `DELETE /escenas/{id}` | Cancela un trabajo que sigue en cola. Uno ya empezado no se corta |
-| `POST /escenas/{id}/continuar` | Sigue tras una pausa |
-| `POST /escenas/{id}/reintentar` | Sigue un trabajo interrumpido o con error |
-| `GET /escenas/{id}/registro` | Registro completo del pipeline |
-| `GET /escenas/{id}/resultado` | Lista de archivos, con tamaño y enlace |
-| `GET /escenas/{id}/resultado/{ruta}` | Descarga un archivo |
-| `GET /salud` | ComfyUI, LM Studio, Blender, cola y disco |
-| `POST /apagar` | Apaga la API |
+| `POST /scenes` | Sends photos or text. Returns 202 with the `id` |
+| `GET /scenes` | Latest jobs |
+| `GET /scenes/{id}` | Status, stage, times, score and errors |
+| `DELETE /scenes/{id}` | Cancels a job that is still queued. One that already started is not cut |
+| `POST /scenes/{id}/resume` | Continues after a pause |
+| `POST /scenes/{id}/retry` | Continues an interrupted or failed job |
+| `GET /scenes/{id}/log` | Full pipeline log |
+| `GET /scenes/{id}/result` | List of files, with size and link |
+| `GET /scenes/{id}/result/{path}` | Downloads a file |
+| `GET /health` | ComfyUI, LM Studio, Blender, queue and disk |
+| `POST /shutdown` | Shuts down the API |
 
-### Campos de `POST /escenas` (formulario multipart)
-| Campo | Valor |
+### `POST /scenes` fields (multipart form)
+| Field | Value |
 |---|---|
-| `fotos` | De 1 a 8 fotos del mismo lugar (PNG, JPG o WEBP, hasta 30 MB cada una). Manda la primera |
-| `texto` | Descripción del lugar, **en vez de** fotos |
-| `nombre` | Opcional. Se limpia: `Cocina Retró` pasa a `cocina_retro`. Si ya existe, responde 409: nunca pisa una escena |
-| `notas` | Opcional. Estilo o escala, para el LLM |
-| `llm` | `lmstudio`, `ninguno` u otro de `config.yaml`. Por defecto, el de `config.yaml` |
-| `permitir_pago` | `true` para usar openai, claude, openrouter o gemini. Sin él, se rechazan |
-| `revision` | `nunca` (por defecto) o `pausas` |
-| `blender` | `auto` (por defecto), `mcp` o `headless` |
+| `photos` | 1 to 8 photos of the same place (PNG, JPG or WEBP, up to 30 MB each). The first one rules |
+| `text` | Description of the place, **instead of** photos |
+| `name` | Optional. It is cleaned up: `Retró Kitchen` becomes `retro_kitchen`. If it already exists, it answers 409: it never overwrites a scene |
+| `notes` | Optional. Style or scale, for the LLM |
+| `llm` | `lmstudio`, `none` or another one in `config.yaml`. By default, the one in `config.yaml` |
+| `allow_paid` | `true` to use openai, claude, openrouter or gemini. Without it, they are rejected |
+| `review_mode` | `never` (default) or `pauses` |
+| `blender` | `auto` (default), `mcp` or `headless` |
 
-### Estados
-`en_cola` → `ejecutando` → `terminado`, `error` o `pausado`. Un trabajo en cola puede acabar en `cancelado`,
-y uno en marcha, en `interrumpido` si se apaga la API.
+### Statuses
+`queued` → `running` → `done`, `error` or `paused`. A queued job can end up `cancelled`,
+and a running one `interrupted` if the API is shut down.
 
-## Ejemplos
-curl, en PowerShell:
+## Examples
+curl, in PowerShell:
 ```powershell
-curl.exe -F "fotos=@C:\fotos\sala.jpg" -F "nombre=sala" -F "llm=lmstudio" http://127.0.0.1:8765/escenas
-curl.exe http://127.0.0.1:8765/escenas/ID
-curl.exe -o escena.blend http://127.0.0.1:8765/escenas/ID/resultado/escena.blend
+curl.exe -F "photos=@C:\photos\living_room.jpg" -F "name=living_room" -F "llm=lmstudio" http://127.0.0.1:8765/scenes
+curl.exe http://127.0.0.1:8765/scenes/ID
+curl.exe -o scene.blend http://127.0.0.1:8765/scenes/ID/result/scene.blend
 ```
 
 Python:
@@ -89,28 +89,28 @@ Python:
 import time, requests
 API = "http://127.0.0.1:8765"
 
-with open("sala.jpg", "rb") as f:
-    r = requests.post(f"{API}/escenas", files={"fotos": f}, data={"nombre": "sala", "llm": "lmstudio"})
+with open("living_room.jpg", "rb") as f:
+    r = requests.post(f"{API}/scenes", files={"photos": f}, data={"name": "living_room", "llm": "lmstudio"})
 if not r.ok:
     raise SystemExit(r.json()["detail"])
 t = r.json()
-while t["estado"] in ("en_cola", "ejecutando"):
+while t["status"] in ("queued", "running"):
     time.sleep(10)
-    t = requests.get(f"{API}/escenas/{t['id']}").json()
-    print(t["estado"], t["etapa"])
-if t["estado"] != "terminado":
-    raise SystemExit(t["error"] or t["motivo"])
-for a in requests.get(API + t["enlaces"]["resultado"]).json()["archivos"]:
-    print(a["ruta"], a["bytes"])
-open("escena.glb", "wb").write(requests.get(f"{API}/escenas/{t['id']}/resultado/escena.glb").content)
+    t = requests.get(f"{API}/scenes/{t['id']}").json()
+    print(t["status"], t["stage"])
+if t["status"] != "done":
+    raise SystemExit(t["error"] or t["reason"])
+for a in requests.get(API + t["links"]["result"]).json()["files"]:
+    print(a["path"], a["bytes"])
+open("scene.glb", "wb").write(requests.get(f"{API}/scenes/{t['id']}/result/scene.glb").content)
 ```
 
-## Cómo se comporta
-- **De uno en uno.** Cada escena usa casi toda la memoria. La cola también espera a las escenas lanzadas con `Escena.cmd`.
-- Entre una y otra pasan de 2 a 4 minutos más: LM Studio recarga su modelo después de que el trabajo ya figure como `terminado`.
-- `importar_en_unreal.py` usa rutas de este PC: ejecútalo con los archivos en `salida/<nombre>`, no con los descargados.
-- La API no borra escenas. Al cancelar, solo retira de `01_entrada` los archivos que ella misma puso.
-- Una página web abierta en el navegador no puede enviar trabajos, salvo que se sirva desde este PC.
+## How it behaves
+- **One at a time.** Each scene uses almost all the memory. The queue also waits for scenes launched with `Scene.cmd`.
+- Between one and the next there are 2 to 4 more minutes: LM Studio reloads its model after the job already shows as `done`.
+- `import_into_unreal.py` uses paths of this PC: run it with the files in `output/<name>`, not with the downloaded ones.
+- The API does not delete scenes. When cancelling, it only removes from `01_input` the files it put there itself.
+- A web page open in the browser cannot send jobs, unless it is served from this PC.
 
-Código: `scripts/api.py` (contrato y llamadas) y `scripts/api_cola.py` (cola y ejecución) y
-`scripts/api_procesos.py` (corte y limpieza). Pruebas: `tests/test_api.py`.
+Code: `scripts/api.py` (contract and calls), `scripts/api_queue.py` (queue and execution) and
+`scripts/api_processes.py` (cut and cleanup). Tests: `tests/test_api.py`.

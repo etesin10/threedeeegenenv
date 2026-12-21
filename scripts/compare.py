@@ -25,9 +25,9 @@ def side_by_side(ref: Path, render: Path, dst: Path, overlay=False) -> Path:
     return dst
 
 
-def read_ids(route: Path, tam) -> np.ndarray:
+def read_ids(route: Path, size) -> np.ndarray:
     """ids.png (one flat color per object) -> array with the object number of each pixel; 0 is the background."""
-    a = np.asarray(Image.open(route).convert("RGB").resize(tam, Image.NEAREST)).astype(float)
+    a = np.asarray(Image.open(route).convert("RGB").resize(size, Image.NEAREST)).astype(float)
     d = np.rint(a / 255 * 15).astype(int)
     return d[..., 0] + 16 * d[..., 1] + 256 * d[..., 2]
 
@@ -215,15 +215,15 @@ def tint_glbs(c, e: dict, factors: dict[str, np.ndarray]):
     batch = []
     for a, f in factors.items():
         o = next(o for o in e["objects"] if o["asset"] == a)
-        ac = np.array(o.get("tint_", [1, 1, 1])) * f
+        ac = np.array(o.get("tint", [1, 1, 1])) * f
         lim = (.4, 6) if o["real_path"] == "trellis" else (.3, 3)
         new_ = np.clip(ac, *lim)
         lum = float(np.exp(np.log(new_).mean()))
         if o["real_path"] == "trellis":                # the color already comes from the photo: it is only nudged
             new_ = lum * np.clip(new_ / lum, .8, 1.25)
-        f = new_ / np.array(o.get("tint_", [1, 1, 1]))
+        f = new_ / np.array(o.get("tint", [1, 1, 1]))
         for k in e["objects"]:
             if k["asset"] == a:
-                k["tint_"] = new_.tolist()
+                k["tint"] = new_.tolist()
         batch.append({"glb": o["glb"], "fbx": o["fbx"], "name": a, "factor": f.tolist(), "neutrals": o["real_path"] == "trellis"})
     blender(c.cfg, ROOT / "scripts" / "blender" / "tint.py", save_json(c.tmp / "tint.json", batch), log_name=f"tint_{c.name}")

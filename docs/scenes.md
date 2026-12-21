@@ -1,149 +1,150 @@
-# Escenas3D: uso y arquitectura
+# Escenas3D: usage and how it works
 
-## Uso
+## Usage
 
-| Quiero… | Comando |
+| I want to… | Command |
 |---|---|
-| Procesar todo lo pendiente | `Escena.cmd` |
-| Una escena | `Escena.cmd --escena cocina_retro` |
-| Sin ningún LLM | `Escena.cmd --escena X --llm ninguno` |
-| Con otro proveedor | `Escena.cmd --escena X --llm openai` (o `claude`, `ollama`, `openrouter`, `gemini`) |
-| Parar a revisar | `--revision pausas` (para en maqueta, objetos y revisión; sigue con `--continuar`) |
-| Rehacer desde una etapa | `--desde objetos` |
+| Process everything pending | `Scene.cmd` |
+| One scene | `Scene.cmd --scene retro_kitchen` |
+| Without any LLM | `Scene.cmd --scene X --llm none` |
+| With another provider | `Scene.cmd --scene X --llm openai` (or `claude`, `ollama`, `openrouter`, `gemini`) |
+| Stop to check | `--review-mode pauses` (stops at blockout, objects and review; continue with `--resume`) |
+| Redo from a stage | `--from-stage objects` |
 
-### Entrada: `01_entrada\<nombre>\`
-- `referencia.png`: la vista principal. Las demás imágenes se tratan como vistas extra y solo ayudan al LLM a listar objetos.
-- Sin imágenes, un `.txt` con la descripción: FLUX.2 genera la foto y el flujo sigue igual.
-  Sin LLM, el texto hace además de inventario: nombra cada mueble ("sillón", "mesita redonda", "lámpara de mesa") y búscalo en
-  `scripts/catalogo.yaml`; lo que no nombras solo entra si se ve muy claro.
-- Opcional: `notas.txt` (indicaciones), `objetos.json` (lista de objetos a mano, manda sobre todo lo demás) y
-  `objetos\<tipo>.png` (referencia propia de un objeto).
+### Input: `01_input\<name>\`
+- `reference.png`: the main view. Other images are treated as extra views and only help the LLM list objects.
+- Without images, a `.txt` with the description: FLUX.2 generates the photo and the flow goes on the same.
+  Without an LLM, the text also acts as the inventory: name each piece of furniture ("armchair", "small round table", "table lamp") as it appears in
+  `scripts/catalog.yaml`; what you do not name only gets in if it is seen very clearly.
+- Optional: `notes.txt` (hints), `objects.json` (manual list of objects, it rules over everything else) and
+  `objects\<kind>.png` (your own reference for an object).
+- Input folders written for the Spanish version (`referencia.png`, `notas.txt`, `objetos.json`) are still read.
 
-### Salida: `salida\<nombre>\`
-`escena.blend`, `escena.glb`, `escena.fbx`, `render_final.png`, `render_vs_referencia.png`, `render_vista2.png`, `maqueta_vs_referencia.png`,
-`layout.json` (cm, ejes de Unreal), `importar_en_unreal.py`, `informe.json` (decisiones y tiempos) y
-`objetos\<objeto>\` con `SM_<objeto>.fbx/.glb` y `texturas\`. `trabajo\` guarda los intermedios.
+### Output: `output\<name>\`
+`scene.blend`, `scene.glb`, `scene.fbx`, `render_final.png`, `render_vs_reference.png`, `render_view2.png`, `blockout_vs_reference.png`,
+`layout.json` (cm, Unreal axes), `import_into_unreal.py`, `report.json` (decisions and times) and
+`objects\<object>\` with `SM_<object>.fbx/.glb` and `textures\`. `work\` keeps the intermediate files.
 
-## Cómo funciona
+## How it works
 
-| Etapa | Qué hace | ¿LLM? |
+| Stage | What it does | LLM? |
 |---|---|---|
-| preparar | Reúne la entrada; con solo texto genera la foto | opcional |
-| analizar | Lista los tipos de objeto. Orden: `objetos.json`, LLM de visión, vocabulario de `scripts/catalogo.yaml` | opcional |
-| medir | SAM 3 recorta cada objeto y MoGe-2 da distancias en metros. De ahí salen focal, suelo, paredes, cámara y la caja de cada objeto | no |
-| maqueta | Cajas grises con la cámara igualada a la foto | no |
-| objetos | Plantilla de Blender, textura sacada de la foto o TRELLIS.2. Los repetidos se instancian | opcional |
-| materiales | Madera y suelo con el dibujo de la foto (FLUX.2); el resto, Poly Haven o color medido | no |
-| ensamblar | Monta la escena y ajusta luz y color comparando con la foto | no |
-| revisar | El LLM compara render y foto y puede girar, regenerar o quitar objetos (2 rondas como máximo) | opcional |
-| exportar | Render final, `.blend`, `.glb`, `.fbx`, `layout.json` | no |
+| prepare | Gathers the input; with text only it generates the photo | optional |
+| analyze | Lists the object kinds. Order: `objects.json`, vision LLM, vocabulary of `scripts/catalog.yaml` | optional |
+| measure | SAM 3 cuts out each object and MoGe-2 gives distances in meters. From there come focal length, floor, walls, camera and the box of each object | no |
+| blockout | Grey boxes with the camera matched to the photo | no |
+| objects | Blender template, texture taken from the photo or TRELLIS.2. Repeated ones are instanced | optional |
+| materials | Wood and floor with the pattern of the photo (FLUX.2); the rest, Poly Haven or measured color | no |
+| assemble | Assembles the scene and adjusts light and color by comparing with the photo | no |
+| review | The LLM compares render and photo and can rotate, regenerate or remove objects (2 rounds at most) | optional |
+| export | Final render, `.blend`, `.glb`, `.fbx`, `layout.json` | no |
 
-La geometría **nunca** depende del LLM: se mide. Por eso el modo `ninguno` da una escena del mismo tipo.
-El dibujo del grafo está en [grafo.md](grafo.md).
+Geometry **never** depends on the LLM: it is measured. That is why the `none` mode gives a scene of the same kind.
+The drawing of the graph is in [graph.md](graph.md).
 
-### Ruta de cada objeto
-- **plantilla**: muebles rectos y electrodomésticos (armario, mesa, cocina, nevera, campana…), a medida y en segundos.
-- **plano / tela**: manteles, cuadros y cortinas, con la textura leída de la foto y la perspectiva corregida.
-- **trellis**: lo orgánico o con forma propia. FLUX.2 limpia el recorte y TRELLIS.2 genera la malla.
-- **codigo**: el LLM escribe un script de Blender. El script pasa una lista blanca antes de ejecutarse; si falla, se usa TRELLIS.2.
-- Si falla todo, queda una caja con el color del objeto, para no bloquear la escena.
+### Route of each object
+- **template**: straight furniture and appliances (cabinet, table, stove, fridge, hood…), made to measure in seconds.
+- **flat / fabric**: placemats, pictures and curtains, with the texture read from the photo and the perspective corrected.
+- **trellis**: what is organic or has its own shape. FLUX.2 cleans the crop and TRELLIS.2 generates the mesh.
+- **code**: the LLM writes a Blender script. The script goes through an allow-list before it runs; if it fails, TRELLIS.2 is used.
+- If everything fails, a box with the object's color is left, so the scene is not blocked.
 
-Los modelos generados se guardan en `library\objetos` y se reutilizan si la referencia y los ajustes no cambian.
+Generated models are saved in `library\objects` and reused if the reference and the settings do not change.
 
-### Exteriores
-El flujo decide solo si la foto es un exterior: lo dice el LLM o, sin él, el cielo que encuentra SAM 3. Cambia lo siguiente:
+### Exteriors
+The flow decides by itself whether the photo is an exterior: the LLM says so or, without it, the sky SAM 3 finds. This changes:
 
-| Parte | Cómo se hace |
+| Part | How it is done |
 |---|---|
-| Terreno | Malla con asfalto, césped, tierra y acera donde los ve SAM 3, a su altura, con materiales de Poly Haven al color de la foto |
-| Edificio principal | Fachadas medidas con MoGe-2: muros con huecos, ventanas con vidrio, portones y tejado. El revestimiento sale de la foto con FLUX.2 |
-| Edificios lejanos | Un volumen sencillo con la foto de su fachada |
-| Árboles, arbustos, rocas, señales | Modelos propios (`scripts/blender/naturaleza.py`), en segundos. Pocos modelos repetidos a distinto tamaño |
-| Coches | Un modelo de TRELLIS.2 por tipo (turismo, SUV, pickup), en plata, y copias pintadas del color de cada coche |
-| Cielo y sol | HDRI CC0 de Poly Haven, con una luz de sol en la misma dirección |
+| Terrain | Mesh with asphalt, lawn, soil and sidewalk where SAM 3 sees them, at their height, with Poly Haven materials in the photo's color |
+| Main building | Facades measured with MoGe-2: walls with openings, windows with glass, gates and roof. The cladding comes from the photo with FLUX.2 |
+| Far buildings | A simple volume with the photo of its facade |
+| Trees, bushes, rocks, signs | Own models (`scripts/blender/nature.py`), in seconds. A few models repeated at different sizes |
+| Cars | One TRELLIS.2 model per kind (sedan, SUV, pickup), in silver, and copies painted in each car's color |
+| Sky and sun | Poly Haven CC0 HDRI, with a sun light in the same direction |
 
-### Memoria
-El LLM y ComfyUI no caben a la vez, así que el flujo los alterna. Al terminar vuelve a cargar en LM Studio lo que había.
-No lances dos escenas a la vez.
+### Memory
+The LLM and ComfyUI do not fit at the same time, so the flow alternates them. At the end it reloads in LM Studio whatever was there.
+Do not launch two scenes at once.
 
-## Proveedores
-En `config.yaml`, `llm.proveedores`. Hay tres papeles: `analista_vision`, `revisor` y `modelador_codigo`.
-Cualquier servidor compatible con OpenAI se añade con `base_url`, `clave_env` y los modelos.
-Las claves van solo en variables de entorno (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`…).
+## Providers
+In `config.yaml`, `llm.providers`. There are three roles: `vision_analyst`, `reviewer` and `code_modeler`.
+Any OpenAI-compatible server is added with `base_url`, `key_env` and the models.
+Keys go only in environment variables (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`…).
 
-Probado de verdad: `lmstudio` y `ninguno`. Los demás están escritos y con tests de cómo se construye la petición, **sin llamarlos**.
+Really tested: `lmstudio` and `none`. The others are written and have tests of how the request is built, **without calling them**.
 
-## Tiempos medidos (2026-12-18, EVO-X3 Ryzen AI Max+ 395)
+## Measured times (2026-12-18, Spanish version, EVO-X3 Ryzen AI Max+ 395)
 
-Corridas enteras, sin intervención:
+Whole runs, without intervention:
 
-| Escena | LLM | Objetos | Total |
+| Scene | LLM | Objects | Total |
 |---|---|---|---|
-| Cocina, de la foto | LM Studio (`qwen3.8-27b`) | 26 | 28,4 min |
-| Cocina, de la foto | ninguno | 27 | 32,5 min |
-| Rincón de lectura, solo texto | ninguno | 6 | 31,7 min |
-| Repetir desde `objetos` con los modelos ya en la biblioteca | ninguno | 27 | 4,3 min |
+| Kitchen, from the photo | LM Studio (`qwen3.8-27b`) | 26 | 28.4 min |
+| Kitchen, from the photo | none | 27 | 32.5 min |
+| Reading nook, text only | none | 6 | 31.7 min |
+| Repeat from `objects` with the models already in the library | none | 27 | 4.3 min |
 
-Por etapa, en la cocina con LM Studio: analizar 73 s, medir 49 s, maqueta 4 s, **objetos 1401 s**, materiales 49 s, ensamblar 80 s,
-revisar 34 s, exportar 16 s.
+Per stage, in the kitchen with LM Studio: analyze 73 s, measure 49 s, blockout 4 s, **objects 1401 s**, materials 49 s, assemble 80 s,
+review 34 s, export 16 s.
 
-Con los modelos de TRELLIS.2 ya en la biblioteca, desde `preparar` o `medir`:
+With the TRELLIS.2 models already in the library, from `prepare` or `measure`:
 
-| Escena | LLM | Objetos | Total |
+| Scene | LLM | Objects | Total |
 |---|---|---|---|
-| Exterior, edificio de madera | LM Studio | 144 | 11,2 min |
-| Exterior, edificio de madera | ninguno | 144 | 9,6 min |
-| Cocina | LM Studio | 26 | 7,1 min |
-| Cocina, con un jarrón nuevo (3,8 min) | ninguno | 27 | 11,2 min |
+| Exterior, wooden building | LM Studio | 144 | 11.2 min |
+| Exterior, wooden building | none | 144 | 9.6 min |
+| Kitchen | LM Studio | 26 | 7.1 min |
+| Kitchen, with a new vase (3.8 min) | none | 27 | 11.2 min |
 
-La primera vez, los tres coches del exterior sumaron unos 20 min más (7,8 la pickup, unos 6 cada uno de los otros dos).
+The first time, the three cars of the exterior added about 20 more minutes (7.8 the pickup, about 6 each of the other two).
 
-Casi todo el tiempo es TRELLIS.2: de 3 a 5 min por modelo distinto, 8-14 min un azucarero y 20 min un sillón (los objetos macizos tardan más).
-Las instancias repetidas no cuentan: cuatro sillas cuestan lo mismo que una.
-Aparte, volver a cargar `qwen3-coder-next` en LM Studio al terminar tarda entre 2 y 8 min. La escena ya está lista mientras tanto.
+Almost all the time is TRELLIS.2: 3 to 5 min per different model, 8-14 min a sugar bowl and 20 min an armchair (solid objects take longer).
+Repeated instances do not count: four chairs cost the same as one.
+Separately, reloading `qwen3-coder-next` in LM Studio at the end takes 2 to 8 min. The scene is already done meanwhile.
 
-## Blender abierto (MCP) o sin interfaz
+## Open Blender (MCP) or headless
 
-`blender.modo` en `config.yaml`, o `--blender` en la línea de comandos:
+`blender.mode` in `config.yaml`, or `--blender` on the command line:
 
-| Modo | Qué hace |
+| Mode | What it does |
 |---|---|
-| `auto` (por defecto) | Si el addon MCP de Blender responde en 127.0.0.1:9876, la escena se arma en esa ventana. Si no, sin interfaz |
-| `mcp` | Hoy se comporta igual que `auto`: si no puede usar la ventana, avisa y sigue sin interfaz |
-| `headless` | Siempre sin interfaz; no mira el puerto |
+| `auto` (default) | If the Blender MCP addon answers at 127.0.0.1:9876, the scene is assembled in that window. Otherwise, headless |
+| `mcp` | Today it behaves like `auto`: if it cannot use the window, it warns and goes on headless |
+| `headless` | Always headless; it does not look at the port |
 
-Para verlo en directo: abre Blender, deja la escena de arranque y pulsa Connect en el panel del addon MCP. No hace falta ningún LLM:
-`scripts/puente_mcp.py` habla directamente con el addon y le hace ejecutar los mismos scripts de `scripts/blender/`.
+To watch it live: open Blender, leave the startup scene and press Connect in the MCP addon panel. No LLM is needed:
+`scripts/mcp_bridge.py` talks directly to the addon and makes it run the same scripts of `scripts/blender/`.
 
-- **Tu trabajo no se toca.** Solo se usa la ventana si tiene la escena de arranque, está vacía o contiene una escena de Escenas3D sin
-  cambios. Con un archivo tuyo, trabajo sin guardar o un render en marcha, la corrida sigue sin interfaz.
-- Durante la corrida no edites esa escena: cada paso la vuelve a construir. Blender no responde mientras ejecuta un paso.
-- Si la conexión falla a mitad de un paso, ese paso se repite sin interfaz y no se vuelve a intentar por MCP en esa corrida.
-- El código que escribe un LLM (ruta `codigo`) se ejecuta siempre sin interfaz, para que no pueda colgar tu ventana.
-- `informe.json` guarda en `blender` el modo, cuántos pasos fueron por cada camino y los avisos.
-- Probado el 2026-12-18 con Blender 5.2.2: misma imagen por los dos caminos. Con la ventana es más lento: el paso final tardó 80 y 176 s,
-  frente a 27 s sin interfaz (medidas sueltas, con TRELLIS ocupando la GPU).
+- **Your work is not touched.** The window is only used if it has the startup scene, is empty or holds an unchanged Escenas3D scene.
+  With a file of yours, unsaved work or a render running, the run goes on headless.
+- During the run do not edit that scene: each step rebuilds it. Blender does not respond while it runs a step.
+- If the connection fails in the middle of a step, that step is repeated headless and MCP is not tried again in that run.
+- Code written by an LLM (`code` route) always runs headless, so it cannot hang your window.
+- `report.json` keeps in `blender` the mode, how many steps went each way and the warnings.
+- Tested on 2026-12-18 with Blender 5.2.2: same image both ways. With the window it is slower: the final step took 80 and 176 s,
+  against 27 s headless (single measurements, with TRELLIS keeping the GPU busy).
 
 ## Unreal
-1. Activa el plugin *Python Editor Script Plugin* y abre un nivel.
-2. *Tools > Execute Python Script* y elige `salida\<nombre>\importar_en_unreal.py`.
+1. Enable the *Python Editor Script Plugin* and open a level.
+2. *Tools > Execute Python Script* and choose `output\<name>\import_into_unreal.py`.
 
-Importa cada malla una vez en `/Game/Escenas/<nombre>`, coloca las instancias y crea la cámara. Repetirlo sustituye los actores anteriores.
-En los exteriores añade sol y cielo, y en los interiores las lámparas encendidas; el resto de la luz la pones tú.
+It imports each mesh once into `/Game/Scenes/<name>`, places the instances and creates the camera. Repeating it replaces the previous actors.
+In exteriors it adds sun and sky, and in interiors the lit lamps; the rest of the lighting is up to you.
 
-## Limitaciones
-- Una sola foto: lo que no se ve se inventa o queda vacío (detrás de la cámara, el otro lado de los muebles).
-- Interiores: hace falta ver suelo y al menos una pared. Exteriores: suelo y algo de cielo; probado con una sola foto.
-- En exteriores, los coches son 2 o 3 modelos repetidos con distinto color, no cada coche de la foto. Lo que está tras el edificio no existe.
-- Los tamaños salen de una estimación: cuenta con un margen de algunos centímetros.
-- El vidrio de TRELLIS.2 sale opaco. Los jarrones se rehacen en vidrio (sin LLM, si no tienen color propio se supone que son de vidrio); vasos, botellas y lunas de los coches siguen opacos.
-- El vidrio transparente se ve en Blender y en el GLB. El FBX no guarda esa propiedad: en Unreal hay que asignar un material de vidrio.
-- Las plantillas imitan el tipo de mueble, no cada detalle del original.
-- Varias vistas no se fusionan en 3D.
-- La lista de objetos del LLM cambia un poco de una vez a otra: en la última corrida se dejó el enchufe. Para fijarla, escribe `objetos.json`.
-- Una lámpara da luz solo si en la foto se ve encendida (la pantalla es de lo más claro de la imagen).
-- El paisaje de la ventana lo completa FLUX.2 a partir de lo poco que se ve: es verosímil, no exacto.
+## Limitations
+- A single photo: what is not seen is invented or left empty (behind the camera, the other side of the furniture).
+- Interiors: floor and at least one wall must be visible. Exteriors: ground and some sky; tested with a single photo.
+- In exteriors, cars are 2 or 3 models repeated in different colors, not each car in the photo. What is behind the building does not exist.
+- Sizes come from an estimate: expect a margin of a few centimeters.
+- TRELLIS.2 glass comes out opaque. Vases are rebuilt in glass (without LLM, if they have no color of their own they are assumed to be glass); glasses, bottles and car windows stay opaque.
+- Clear glass shows in Blender and in the GLB. FBX does not keep that property: in Unreal a glass material has to be assigned.
+- Templates imitate the kind of furniture, not every detail of the original.
+- Several views are not fused in 3D.
+- The LLM's object list changes a bit from one run to another: in one run it left out the outlet. To fix it, write `objects.json`.
+- A lamp gives light only if it is seen lit in the photo (the shade is among the lightest parts of the image).
+- The landscape in the window is completed by FLUX.2 from the little that is seen: plausible, not exact.
 
-## Opciones sin hacer
-- **Comfy Tatami** para materiales PBR: no se instaló. Espacio hay de sobra, pero exige una descarga grande que necesita tu permiso, y no se ha comprobado si funciona en ROCm.
-- Fusionar varias vistas.
+## Options not done
+- **Comfy Tatami** for PBR materials: not installed. There is plenty of space, but it needs a big download that requires your permission, and it has not been checked on ROCm.
+- Fusing several views.

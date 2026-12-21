@@ -95,32 +95,32 @@ def _range(url: str, part: Path, ini: int, end: int) -> None:
 
 def download(model: str, target: Path, connections: int = 8) -> None:
     """Downloads a model in parallel chunks, records the finished ones so it can resume another day and checks its SHA-256."""
-    repo, route, tam = MODELS[model]
+    repo, route, nbytes = MODELS[model]
     url = HF.format(repo, route)
-    cab = requests.head(url, allow_redirects=False, timeout=60)
-    cab.raise_for_status()
-    if int(cab.headers.get("x-linked-size") or tam) != tam:
+    head = requests.head(url, allow_redirects=False, timeout=60)
+    head.raise_for_status()
+    if int(head.headers.get("x-linked-size") or nbytes) != nbytes:
         raise RuntimeError(f"{target.name} is no longer the same file at {repo}; see docs/models.md")
-    sha = (cab.headers.get("x-linked-etag") or "").strip('"')
+    sha = (head.headers.get("x-linked-etag") or "").strip('"')
     target.parent.mkdir(parents=True, exist_ok=True)
     part, notes = target.with_name(target.name + ".part"), target.with_name(target.name + ".part.json")
-    done_items = set(read_json(notes, []) or []) if part.exists() and part.stat().st_size == tam else set()
-    missing = tam - len(done_items) * CHUNK
-    if shutil.disk_usage(target.parent).free < (tam if not part.exists() else 0) + 2 ** 30:
-        raise RuntimeError(f"there is no room in {target.parent} for {tam / 1e9:.1f} GB")
+    done_items = set(read_json(notes, []) or []) if part.exists() and part.stat().st_size == nbytes else set()
+    missing = nbytes - len(done_items) * CHUNK
+    if shutil.disk_usage(target.parent).free < (nbytes if not part.exists() else 0) + 2 ** 30:
+        raise RuntimeError(f"there is no room in {target.parent} for {nbytes / 1e9:.1f} GB")
     if not done_items:
         with open(part, "wb") as f:
-            f.truncate(tam)
+            f.truncate(nbytes)
     print(f"  downloading {target.name}: {max(missing, 0) / 1e9:.2f} GB", flush=True)
     lock = threading.Lock()
 
     def one(i: int) -> None:
-        _range(url, part, i, min(i + CHUNK, tam) - 1)
+        _range(url, part, i, min(i + CHUNK, nbytes) - 1)
         with lock:
             done_items.add(i)
             save_json(notes, sorted(done_items))
     with cf.ThreadPoolExecutor(connections) as ex:
-        list(ex.map(one, [i for i in range(0, tam, CHUNK) if i not in done_items]))
+        list(ex.map(one, [i for i in range(0, nbytes, CHUNK) if i not in done_items]))
     if len(sha) == 64:
         with open(part, "rb") as f:
             if hashlib.file_digest(f, "sha256").hexdigest() != sha:
@@ -145,7 +145,7 @@ def main() -> int:
         print("I do not know where the models folder is. Open ComfyUI, or give the folder with --folder.")
         return 2
     missing_ = 0
-    for m, (_, _, tam) in MODELS.items():
+    for m, (_, _, nbytes) in MODELS.items():
         p = installed(m, d[m])
         if not p and not a.check:
             if not d[m]:
@@ -157,7 +157,7 @@ def main() -> int:
                 p = d[m][0]
             except (requests.RequestException, RuntimeError, OSError) as e:
                 print(f"  {e}")
-        print(f"{'OK   ' if p else 'MISSING'}  {m}  ({tam / 1e9:.2f} GB)", flush=True)
+        print(f"{'OK   ' if p else 'MISSING'}  {m}  ({nbytes / 1e9:.2f} GB)", flush=True)
         missing_ += not p
     print("All present." if not missing_ else f"Missing {missing_} of {len(MODELS)}.")
     return 1 if missing_ else 0

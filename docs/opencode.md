@@ -1,13 +1,13 @@
-# Usarlo solo con OpenCode y un modelo local
+# Using it only with OpenCode and a local model
 
-Sí: no hace falta Claude ni ninguna cuenta. El trabajo lo hace `scripts/escena.py`; el agente solo prepara la entrada, lo lanza y te cuenta el resultado.
+Yes: you need neither Claude nor any account. The work is done by `scripts/scene.py`; the agent only prepares the input, launches it and tells you the result.
 
-## Preparación (una vez)
-1. Instala el proyecto y pasa `Comprobar.cmd` ([instalacion.md](instalacion.md)).
-2. Instala OpenCode: aplicación de escritorio o línea de comandos, desde https://opencode.ai/docs/.
-3. En LM Studio, descarga un modelo que sepa usar herramientas (en el equipo de pruebas, `qwen/qwen3-coder-next`) y activa el servidor local.
-   Dale contexto de sobra: 32.000 o más.
-4. OpenCode encuentra LM Studio y Ollama por sí solo si están en su puerto habitual. Si no, ponlo en `~/.config/opencode/opencode.json`:
+## Setup (once)
+1. Install the project and pass `Check.cmd` ([installation.md](installation.md)).
+2. Install OpenCode: desktop app or command line, from https://opencode.ai/docs/.
+3. In LM Studio, download a model that can use tools (on the test PC, `qwen/qwen3-coder-next`) and enable the local server.
+   Give it plenty of context: 32,000 or more.
+4. OpenCode finds LM Studio and Ollama by itself if they are on their usual port. Otherwise, set it in `~/.config/opencode/opencode.json`:
 ```json
 {
   "$schema": "https://opencode.ai/config.json",
@@ -17,30 +17,30 @@ Sí: no hace falta Claude ni ninguna cuenta. El trabajo lo hace `scripts/escena.
 }
 ```
 
-## Uso
-Abre OpenCode **en la carpeta del proyecto** y elige tu modelo local. Lee `AGENTS.md` solo.
+## Usage
+Open OpenCode **in the project folder** and choose your local model. It reads `AGENTS.md` by itself.
 
 ```text
-/generar_escena C:\fotos\mi_sala.jpg
-/generar_escena un rincón de lectura con un sillón verde, una lámpara de pie y una ventana grande
-/ver_escena mi_sala
+/generate_scene C:\photos\my_living_room.jpg
+/generate_scene a reading nook with a green armchair, a floor lamp and a big window
+/view_scene my_living_room
 ```
-También puedes pedirlo con tus palabras: *"rehaz la cocina desde la etapa ensamblar"* o *"pon la silla 2 mirando a la mesa"*.
+You can also ask in your own words: *"redo the kitchen from the assemble stage"* or *"make chair 2 face the table"*.
 
-## Lo que debes saber
-- **Mientras se genera una escena, no le escribas al agente.** El flujo saca de LM Studio el modelo de OpenCode para hacer sitio. Si le preguntas en ese
-  rato, LM Studio intentará cargarlo otra vez y puede faltar memoria.
-- Por eso `/generar_escena` abre la escena en **otra ventana** y termina. Allí ves el avance; cuando ponga que ha acabado, usa `/ver_escena`.
-- Al terminar, el flujo vuelve a cargar el modelo que había. Tarda unos minutos.
-- El modelo de OpenCode y los que usa el flujo son independientes: los segundos se eligen en `config.yaml`.
-- Con un modelo que no ve imágenes, `/ver_escena` resume el informe, pero no juzga el render: ábrelo tú.
+## What you should know
+- **While a scene is being generated, do not write to the agent.** The flow takes OpenCode's model out of LM Studio to make room. If you ask it something
+  meanwhile, LM Studio will try to load it again and memory may run out.
+- That is why `/generate_scene` opens the scene in **another window** and ends. You see the progress there; when it says it has finished, use `/view_scene`.
+- At the end, the flow reloads the model that was there. It takes a few minutes.
+- OpenCode's model and the ones the flow uses are independent: the latter are chosen in `config.yaml`.
+- With a model that does not see images, `/view_scene` sums up the report, but does not judge the render: open it yourself.
 
-## Qué se ha probado
-El 2026-12-19, con OpenCode 2.0.11 y `qwen/qwen3-coder-next` en LM Studio, sin Claude: con las instrucciones de `/generar_escena`, el modelo lanzó la
-escena en su ventana y el flujo siguió solo. Se probó por línea de comandos (`opencode run`), que no entiende la barra `/`; el comando escrito
-dentro de la aplicación no se ha probado. `/ver_escena` tampoco.
+## What has been tested
+On 2026-12-19 (Spanish version of these commands), with OpenCode 2.0.11 and `qwen/qwen3-coder-next` in LM Studio, without Claude: following the
+`/generate_scene` instructions, the model launched the scene in its window and the flow went on by itself. It was tested from the command line
+(`opencode run`), which does not understand the leading `/`; the command typed inside the app has not been tested. Neither has `/view_scene`.
 
-Un modelo local se equivoca más que uno grande. En una prueba anterior, sin esas instrucciones, cerró ComfyUI para liberar memoria; por eso
-`.opencode/opencode.json` le prohíbe ahora cerrar procesos. Si algo se tuerce, `Escena.cmd` hace lo mismo sin agente.
+A local model makes more mistakes than a big one. In an earlier test, without those instructions, it closed ComfyUI to free memory; that is why
+`.opencode/opencode.json` now forbids it from closing processes. If something goes wrong, `Scene.cmd` does the same without an agent.
 
-Los comandos están en `.opencode/commands/`. Sin agente haces lo mismo con `Escena.cmd`.
+The commands are in `.opencode/commands/`. Without an agent you do the same with `Scene.cmd`.

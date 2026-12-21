@@ -46,14 +46,14 @@ C_ARCH, C_OBJ, C_LIGHT = collection_("Architecture"), collection_("Objects"), co
 
 def arch(o, name, opening):
     """Finishes a piece of architecture: real-scale UV, material of the given slot, name and collection."""
-    esp = GRAY if BOXES else (MATS.get(opening) or GRAY)
+    spec = GRAY if BOXES else (MATS.get(opening) or GRAY)
     if not o.get("uv_list"):
-        util.uv_cubic(o, esp.get("scale_m", 1.0), esp.get("rotate", False))
+        util.uv_cubic(o, spec.get("scale_m", 1.0), spec.get("rotate", False))
     o.data.materials.clear()
     new_ = f"M_arq_{opening}" not in bpy.data.materials
     m = pl._mat(f"M_arq_{opening}")
     if new_:
-        util.material(m.name, esp)
+        util.material(m.name, spec)
     o.data.materials.append(m)
     o.name = o.data.name = f"SM_arq_{name}"
     return move_to(o, C_ARCH)
@@ -236,10 +236,10 @@ light = E.get("light") or {}
 col = light.get("interior_color", [1, .93, .82])
 
 
-def area(name, pos, rot, tam, watts, color):
+def area(name, pos, rot, dims, watts, color):
     """Rectangular light that illuminates without being seen by the camera, in reflections or through the glass."""
     l = bpy.data.lights.new(name, "AREA")
-    l.shape, l.size, l.size_y, l.energy, l.color = "RECTANGLE", tam[0], tam[1], watts, color
+    l.shape, l.size, l.size_y, l.energy, l.color = "RECTANGLE", dims[0], dims[1], watts, color
     o = bpy.data.objects.new(name, l)
     o.location, o.rotation_euler = pos, rot
     C_LIGHT.objects.link(o)
@@ -252,7 +252,7 @@ def area(name, pos, rot, tam, watts, color):
 if EXT:
     WORLD_STRENGTH = exterior_bl.sky(S, EXT, light, C_LIGHT)
 else:
-    w = bpy.data.worlds.new("world_")
+    w = bpy.data.worlds.new("world")
     w.use_nodes = True
     w.node_tree.nodes["Background"].inputs[0].default_value = (.75, .85, 1, 1)
     w.node_tree.nodes["Background"].inputs[1].default_value = .4 * light.get("interior", 1.0)
@@ -320,7 +320,7 @@ elif MODE == "lights":
         for o in C_LIGHT.objects:
             o.hide_render = not o.name.startswith(prefixes)
         world_.default_value = strength if g in ("interior", "sky") else 0
-        S.render.filepath = str(DST / f"luz_{g}.exr")
+        S.render.filepath = str(DST / f"light_{g}.exr")
         bpy.ops.render.render(write_still=True)
         im = bpy.data.images.load(S.render.filepath)
         px = np.empty(len(im.pixels), np.float32)

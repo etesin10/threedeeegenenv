@@ -215,8 +215,8 @@ def cabinet(w, d, h, p):
     if low:
         o.append(box(-w / 2, w / 2, -d / 2 - .02, d / 2, h - .038, h, "counter", .006, 3))
         o.append(box(-w / 2, w / 2, d / 2 - .02, d / 2, h, h + .10, "counter", .004))
-        for side in (("left_", -w / 2, -w / 2 + .02), ("der", w / 2 - .02, w / 2)):
-            if p.get("crest_" + side[0]):
+        for side in (("left", -w / 2, -w / 2 + .02), ("right", w / 2 - .02, w / 2)):
+            if p.get("backsplash_" + side[0]):
                 o.append(box(side[1], side[2], -d / 2 + .02, d / 2, h, h + .10, "counter", .004))
     return o
 
@@ -243,7 +243,7 @@ def table(w, d, h, p):
     """Table. style: 'dinette' (chrome edge and legs) | 'wood'. round_: bool"""
     o = []
     dinette = p.get("style", "wood") == "dinette"
-    r = min(w, d) / 2 if p.get("round_") else p.get("radius_", .13 if dinette else .02)
+    r = min(w, d) / 2 if p.get("round") else p.get("radius", .13 if dinette else .02)
     if dinette:
         s = .010                                        # the edge sticks out
         o.append(slab(round_outline(w - 2 * s, d - 2 * s, r), h - .028, h, "top", .003))
@@ -269,10 +269,10 @@ def table(w, d, h, p):
                                    (px + sep[0] + sx * .01, py + sep[1] + sy * .01, .012)], q, "legs", seg=14, sub=7))
                     o.append(cylinder(px + sep[0] + sx * .01, py + sep[1] + sy * .01, 0, .02, .016, "rubber", seg=18))
     else:
-        o.append(slab(round_outline(w, d, r, 24 if p.get("round_") else 8), h - .03, h, "top", .005))
-        k = .72 if p.get("round_") else 1
+        o.append(slab(round_outline(w, d, r, 24 if p.get("round") else 8), h - .03, h, "top", .005))
+        k = .72 if p.get("round") else 1
         a, b, g = w / 2 * k - .05, d / 2 * k - .05, .055
-        if not p.get("round_"):
+        if not p.get("round"):
             for s in (-1, 1):
                 o.append(box(-a, a, s * b - .011, s * b + .011, h - .12, h - .03, "legs", .002))
                 o.append(box(s * a - .011, s * a + .011, -b, b, h - .12, h - .03, "legs", .002))
@@ -305,9 +305,9 @@ def stove(w, d, h, p):
     for cx, cy, R in ((-w * .25, f + d * .30, .095), (w * .25, f + d * .30, .075), (-w * .25, f + d * .66, .075), (w * .25, f + d * .66, .095)):
         o.append(cylinder(cx, cy, zt - .001, zt + .004, R + .018, "metal", seg=40))
         o.append(cylinder(cx, cy, zt + .003, zt + .0055, R + .006, "black", seg=40, bevel=0))
-        esp = [(cx + (.018 + (R - .018) * t) * math.cos(t * 8 * math.pi), cy + (.018 + (R - .018) * t) * math.sin(t * 8 * math.pi), zt + .012)
+        spiral = [(cx + (.018 + (R - .018) * t) * math.cos(t * 8 * math.pi), cy + (.018 + (R - .018) * t) * math.sin(t * 8 * math.pi), zt + .012)
                for t in (i / 64 for i in range(65))]
-        o.append(tube(esp, .0055, "black", seg=7, sub=2))
+        o.append(tube(spiral, .0055, "black", seg=7, sub=2))
     if h > zt + .08:                                    # sloped control panel
         y1 = d / 2
         o.append(prism([(y1 - .075, zt), (y1, zt), (y1, h), (y1 - .045, h), (y1 - .062, h - .008)], -w / 2, w / 2, "body", .003))

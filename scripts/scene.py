@@ -315,7 +315,7 @@ def objects(c: Ctx, only: set[str] | None = None) -> dict:
     if not only:                                       # redoing the stage starts from what was measured, not from the previous adjustments
         e["light"] = {"window_color": [1, .96, .90]} if e.get("exterior") else {}
         for o in e["objects"]:
-            o.pop("tint_", None)
+            o.pop("tint", None)
             o.update(o.setdefault("measured", {k: copy.deepcopy(o[k]) for k in ("pos", "rot", "size")}) | {"scale": 1.0})
     dirobj = c.output / "objects"
     res, failed = {}, []
@@ -426,7 +426,7 @@ def _polish(c: Ctx, e: dict, img, new_ones: set[str]) -> None:
         if o["kind"] in CHROMED and not BRASS.search(desc):
             ops.append("metal")
         if o["kind"] == "vase" and re.search(r"\b(glass|crystal|clear|transparent)\b", desc):
-            ops.append("vase_")
+            ops.append("vase")
         if o["kind"].startswith("lamp"):
             for x in insts:
                 x.pop("light", None)
@@ -526,7 +526,7 @@ def _exterior_materials(c: Ctx, e: dict, img) -> dict:
     """Poly Haven terrain in the photo color; facade with its own cladding; far buildings with their photo; HDRI sky."""
     d, x, col = c.output / "objects" / "architecture" / "textures", e["exterior"], e["colors"]
     shutil.rmtree(d, ignore_errors=True)
-    series = {"asphalt_": [.42, .42, .43], "lawn": [.35, .42, .18], "soil": [.36, .30, .25], "sidewalk": [.60, .59, .56], "gravel": [.5, .48, .45]}
+    series = {"asphalt": [.42, .42, .43], "lawn": [.35, .42, .18], "soil": [.36, .30, .25], "sidewalk": [.60, .59, .56], "gravel": [.5, .48, .45]}
     M = {n: c.bib.family(n, col.get(n, k), d) for n, k in series.items()}
     M["glass"] = {"color": [.80, .86, .90], "rough": .03, "transmission": 1.0, "ior": 1.6}   # by day mostly the reflection is seen
     M["interior_ed"] = {"color": [.75, .73, .70], "rough": .9, "emission": .25}
@@ -725,7 +725,7 @@ def _wood_from_photo(c: Ctx, e: dict, img) -> None:
 
 def _floor(c: Ctx, e, img, desc, color, d: Path) -> dict:
     """With its own pattern: rectified floor patch -> FLUX turns it into a texture. Otherwise, Poly Haven."""
-    fam = mt.family_of(desc, "vinyl_")
+    fam = mt.family_of(desc, "vinyl")
     if fam in ("wood_floor", "wood", "concrete", "rug_mat"):
         return c.bib.family("wood_floor" if fam == "wood" else fam, color, d)
     base = c.bib.family(fam, color, d)
@@ -853,7 +853,7 @@ def review(c: Ctx, review_round: int) -> dict:
     c.log(f"  review {review_round + 1}: {r.get('score')}/10, {str(r.get('summary'))[:120]} -> {done_ or 'no changes'}")
     c.report["score"] = r.get("score")
     c.report["problems"] = r.get("problems")
-    return {"next_": sig, "llm": r, "corrections": done_}
+    return {"next": sig, "llm": r, "corrections": done_}
 
 
 def export(c: Ctx) -> dict:
@@ -893,7 +893,7 @@ def layout_unreal(e: dict, root: Path) -> dict:
     room = [{"name": "architecture", "asset": "SM_architecture", "kind": "architecture", "fbx": rel(arch.with_suffix(".fbx")), "glb": rel(arch),
             "position": [0.0, 0.0, 0.0], "rotation": {"pitch": 0.0, "yaw": 0.0, "roll": 0.0}, "scale": 1.0}] if arch.exists() else []
     return {"units": "cm", "axes": "Unreal: X=x, Y=-y, Z=z (left-handed); yaw in degrees", "name": e["name"],
-            "room_": {k: round(v * 100 * (-1 if k[0] == "y" else 1), 1) for k, v in e["limits"].items()} | {"ceiling": e["ceiling"] * 100},
+            "room": {k: round(v * 100 * (-1 if k[0] == "y" else 1), 1) for k, v in e["limits"].items()} | {"ceiling": e["ceiling"] * 100},
             "objects": room + [{"name": o["instance"], "asset": f"SM_{o['asset']}", "kind": o["kind"], "fbx": rel(o.get("fbx")), "glb": rel(o.get("glb")),
                          "position": [round(o["pos"][0] * 100, 2), round(-o["pos"][1] * 100, 2), round(o["pos"][2] * 100, 2)],
                          "rotation": {"pitch": 0.0, "yaw": round(float(-np.degrees(o["rot"])), 2), "roll": 0.0}, "scale": [round(x, 4) for x in o["scale3"]] if o.get("scale3") else round(o.get("scale", 1.0), 4),
@@ -918,11 +918,11 @@ def build_graph(c: Ctx, review_mode: str = "never", from_stage: str | None = Non
             seg = round(time.time() - t0, 1)
             c.report["times_s"][name] = round(c.report["times_s"].get(name, 0) + seg, 1) if review_round else seg
             c.annotate(name, seconds=seg, **(r or {}))
-            save_json(c.tmp / "progress.json", {"done": name, "next_": (r or {}).get("next_"), "review_round": review_round})
+            save_json(c.tmp / "progress.json", {"done": name, "next": (r or {}).get("next"), "review_round": review_round})
             s2: State = {"review_round": review_round}
             if name == "review":
-                s2["next_"], s2["review_round"] = r["next_"], review_round + 1
-            if review_mode == "pauses" and name in PAUSES and s2.get("next_") != "assemble":
+                s2["next"], s2["review_round"] = r["next"], review_round + 1
+            if review_mode == "pauses" and name in PAUSES and s2.get("next") != "assemble":
                 s2["paused"] = name
             return s2
         return step
@@ -937,7 +937,7 @@ def build_graph(c: Ctx, review_mode: str = "never", from_stage: str | None = Non
         if a in PAUSES and a != "review":
             g.add_conditional_edges(a, lambda s, b=b: "end" if s.get("paused") else b, {"end": END, b: b})
         elif a == "review":
-            g.add_conditional_edges(a, lambda s: "end" if s.get("paused") else s["next_"],
+            g.add_conditional_edges(a, lambda s: "end" if s.get("paused") else s["next"],
                                     {"end": END, "assemble": "assemble", "export": "export"})
         else:
             g.add_edge(a, b)
@@ -952,7 +952,7 @@ def process(cfg: dict, name: str, review_mode: str, from_stage: str | None = Non
         p = read_json(c.tmp / "progress.json")
         if p:
             i = STAGES.index(p["done"])
-            from_stage = p.get("next_") or (STAGES[i + 1] if i + 1 < len(STAGES) else "export")
+            from_stage = p.get("next") or (STAGES[i + 1] if i + 1 < len(STAGES) else "export")
     if from_stage and from_stage != "prepare" and not (c.tmp / ("scene.json" if STAGES.index(from_stage) > 2 else "input.json")).exists():
         c.log(f"  there is no previous state to start at '{from_stage}'; starting from the beginning")
         from_stage = None

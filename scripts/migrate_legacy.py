@@ -37,7 +37,7 @@ FILES = {"informe": "report", "escena": "scene", "referencia": "reference", "not
 PREFIXES = {"vista": "view", "sup_": "surface_", "luz_": "light_", "pared_": "wall_", "T_suelo": "T_floor"}
 # JSON fields whose value is a pipeline name (kind, route...), not free text or an object name.
 VALUE_FIELDS = {"kind", "route", "template", "support", "faces_toward", "category", "stage", "paused", "from_stage", "source",
-                "provider", "review_mode", "mode", "wall", "place"}
+                "provider", "review_mode", "mode", "wall", "place", "face"}
 STATUS = {"en_curso": "in_progress", "con_avisos": "with_warnings", "interrumpido": "interrupted"}
 # Same length, so the byte offsets inside an FBX stay valid.
 FBX_PATHS = [(b"objetos", b"objects"), (b"texturas", b"textures")]

@@ -143,8 +143,8 @@ def synthetic_room():
     """Camera at 1.5 m rotated 35 degrees and tilted 12; left wall at x=-2, back at y=4, and a 0.6 m cube."""
     g, i = np.radians(35), np.radians(12)
     front = np.array([-np.sin(g) * np.cos(i), np.cos(g) * np.cos(i), -np.sin(i)])
-    der = np.array([np.cos(g), np.sin(g), 0])
-    R = np.stack([der, np.cross(front, der), front], 1)        # columns: OpenCV axes in the room
+    right = np.array([np.cos(g), np.sin(g), 0])
+    R = np.stack([right, np.cross(front, right), front], 1)        # columns: OpenCV axes in the room
     t = np.array([0, 0, 1.5])
     v, u = np.mgrid[0:H, 0:W]
     d = np.stack([(u + .5 - W / 2) / F, (v + .5 - H / 2) / F, np.ones((H, W))], -1) @ R.T
@@ -287,7 +287,7 @@ def test_graph_retries_and_finishes(monkeypatch, tmp_path):
     for n in scene.STAGES:
         if n != "review":
             monkeypatch.setattr(scene, n, lambda c, n=n: order.append(n) or {})
-    monkeypatch.setattr(scene, "review", lambda c, r: order.append("review") or {"next_": "assemble" if r == 0 else "export"})
+    monkeypatch.setattr(scene, "review", lambda c, r: order.append("review") or {"next": "assemble" if r == 0 else "export"})
 
     class C:
         report, tmp = {"times_s": {}}, tmp_path

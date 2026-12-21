@@ -176,7 +176,7 @@ for t in json.loads(Path(sys.argv[sys.argv.index("--") + 1]).read_text(encoding=
     o = util.join(ms, f"SM_{t['name']}")
     print(t["name"], t["ops"])
     for op in t["ops"]:
-        r = {"metal": metal, "vase_": vase_, "shade": shade}[op](o)
+        r = {"metal": metal, "vase": vase_, "shade": shade}[op](o)
         if r:
             o = util.join([o, *r], f"SM_{t['name']}")
     util.export([o], glb)

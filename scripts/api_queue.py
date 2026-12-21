@@ -73,9 +73,9 @@ class JobQueue:
             bd.execute("INSERT INTO jobs (id, name, status, options, files, created) VALUES (?,?,?,?,?,?)",
                        (id, name, "queued", json.dumps(options), json.dumps(files), time.time()))
         self._wake.set()
-        return self.ver(id)
+        return self.get(id)
 
-    def ver(self, id: str) -> dict | None:
+    def get(self, id: str) -> dict | None:
         """A job by its id, or None."""
         with self._bd() as bd:
             return self._row(bd.execute("SELECT * FROM jobs WHERE id=?", (id,)).fetchone())
@@ -94,7 +94,7 @@ class JobQueue:
         """Only what is still queued. Removes from 01_input only the files the API put there."""
         if not self._switch(id, "queued", status="cancelled", finished=time.time(), reason=None):
             return False
-        t = self.ver(id)
+        t = self.get(id)
         if not t["resume"]:                          # after a pause, the input already belongs to a half-done scene: it stays
             d = self.entry / t["name"]
             for a in t["files"]:
@@ -182,7 +182,7 @@ class JobQueue:
         with self._lock:
             if self._stop.is_set() or not self._switch(t["id"], "queued", status="running", started=time.time(), finished=None, error=None, reason=None):
                 return                                  # the API is closing, or it was cancelled just now
-            t = self.ver(t["id"])
+            t = self.get(t["id"])
             with open(self.run_log(t), "ab") as log:
                 a = Tree(self.order(t), cwd=ROOT, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                           env={**os.environ, "PYTHONIOENCODING": "utf-8"})

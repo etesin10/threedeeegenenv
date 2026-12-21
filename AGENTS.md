@@ -1,63 +1,65 @@
-# Escenas3D: instrucciones para agentes (Claude Code, Codex, OpenCode, etc.)
+# Escenas3D: instructions for agents (Claude Code, Codex, OpenCode, etc.)
 
-Convierte **una foto (o un texto) de un escenario** en una **escena 3D con objetos separados** a escala real, lista para Unreal.
-Responde al usuario en español.
+Turns **a photo (or a text) of a place** into a **3D scene with separate objects** at real scale, ready for Unreal.
+Answer the user in their own language.
 
-## Cómo ejecutarlo (no reimplementes el flujo: usa el script)
-Para una escena nueva, **primero** crea `01_entrada/<nombre>/` y copia ahí la foto como `referencia.jpg` (o `.png`), o escribe `descripcion.txt`.
-Sin esa carpeta el script termina al momento.
+## How to run it (do not reimplement the flow: use the script)
+For a new scene, **first** create `01_input/<name>/` and copy the photo there as `reference.jpg` (or `.png`), or write `description.txt`.
+Without that folder the script ends at once.
 ```
-.venv/Scripts/python.exe -u scripts/escena.py --escena cocina_retro                  # una escena
-.venv/Scripts/python.exe -u scripts/escena.py                                        # todo lo pendiente en 01_entrada
-.venv/Scripts/python.exe -u scripts/escena.py --escena X --llm ninguno               # sin LLM
-.venv/Scripts/python.exe -u scripts/escena.py --escena X --revision pausas           # para en maqueta, objetos y revisar
-.venv/Scripts/python.exe -u scripts/escena.py --escena X --continuar                 # tras una pausa o un corte
-.venv/Scripts/python.exe -u scripts/escena.py --escena X --desde ensamblar           # rehacer desde una etapa
-.venv/Scripts/python.exe -m pytest -q                                                # tests (segundos, sin GPU)
+.venv/Scripts/python.exe -u scripts/scene.py --scene retro_kitchen                 # one scene
+.venv/Scripts/python.exe -u scripts/scene.py                                       # everything pending in 01_input
+.venv/Scripts/python.exe -u scripts/scene.py --scene X --llm none                  # without LLM
+.venv/Scripts/python.exe -u scripts/scene.py --scene X --review-mode pauses        # stops at blockout, objects and review
+.venv/Scripts/python.exe -u scripts/scene.py --scene X --resume                    # after a pause or a cut
+.venv/Scripts/python.exe -u scripts/scene.py --scene X --from-stage assemble       # redo from a stage
+.venv/Scripts/python.exe -m pytest -q                                              # tests (seconds, no GPU)
 ```
-Tarda decenas de minutos: ejecútalo en segundo plano y mira `logs/escena_<nombre>_<fecha>.log`.
-Códigos de salida: 0 bien, 1 alguna escena falló, 2 no existe la escena, 3 ya hay otra en marcha.
-Si falla por el entorno: `.venv/Scripts/python.exe scripts/comprobar_equipo.py` dice qué falta. Guías en `docs/` (índice en `README.md`).
+It takes tens of minutes: run it in the background and look at `logs/scene_<name>_<date>.log`.
+Exit codes: 0 fine, 1 some scene failed, 2 the scene does not exist, 3 another one is already running.
+If it fails because of the environment: `.venv/Scripts/python.exe scripts/check_setup.py` says what is missing. Guides in `docs/` (index in `README.md`).
 
-**Si tu modelo corre en LM Studio** (OpenCode con modelo local): el flujo lo descarga mientras trabaja. Lanza la escena en otra ventana
-(`powershell -NoProfile -Command "Start-Process .\Escena.cmd -ArgumentList '--escena X'"`), termina tu turno y no consultes el avance hasta que el usuario lo pida.
+**If your model runs in LM Studio** (OpenCode with a local model): the flow unloads it while it works. Launch the scene in another window
+(`powershell -NoProfile -Command "Start-Process .\Scene.cmd -ArgumentList '--scene X'"`), end your turn and do not check progress until the user asks.
 
-`--blender auto|mcp|headless`: con `auto` (por defecto) la escena se arma en el Blender abierto del usuario si el addon MCP responde en
-127.0.0.1:9876 y no hay trabajo suyo; si no, sin interfaz. No lo hagas tú con herramientas MCP: lo hace el script. El MCP queda para
-retoques al terminar ("mueve la nevera"). Mira `blender` en `informe.json` para saber qué camino se usó.
+`--blender auto|mcp|headless`: with `auto` (default) the scene is assembled in the user's open Blender if the MCP addon answers on
+127.0.0.1:9876 and there is no work of theirs; otherwise headless. Do not do it yourself with MCP tools: the script does it. The MCP is for
+touch-ups at the end ("move the fridge"). Look at `blender` in `report.json` to know which way was used.
 
-## API local (opcional)
-`Iniciar-API.cmd` abre http://127.0.0.1:8765 (contrato en `/docs`, guía en `docs/api.md`). Envuelve `scripts/escena.py` por línea de comandos:
-`POST /escenas` encola, `GET /escenas/{id}` da el estado y `GET /escenas/{id}/resultado` lista los archivos. Un trabajo a la vez.
-Si cambias las etapas, las opciones de `escena.py` o los campos de `informe.json`, revisa `scripts/api_cola.py`.
+## Local API (optional)
+`Start-API.cmd` opens http://127.0.0.1:8765 (contract at `/docs`, guide in `docs/api.md`). It wraps `scripts/scene.py` from the command line:
+`POST /scenes` queues, `GET /scenes/{id}` gives the status and `GET /scenes/{id}/result` lists the files. One job at a time.
+If you change the stages, the options of `scene.py` or the fields of `report.json`, check `scripts/api_queue.py`.
 
-## Carpetas
-- `01_entrada/<nombre>/`: `referencia.png` (manda) y más vistas opcionales, **o** solo un `.txt`. Opcional: `notas.txt` (estilo, escala),
-  `objetos.json` (lista a mano, sustituye al LLM), `objetos/<objeto>.png` (foto propia de un objeto).
-- `salida/<nombre>/`: `escena.blend`, `escena.glb`, `escena.fbx`, `objetos/<obj>/SM_<obj>.*`, `layout.json`, `importar_en_unreal.py`,
-  `render_vs_referencia.png`, `render_vista2.png`, `informe.json`. `trabajo/` guarda el estado intermedio.
-- `library/`: modelos TRELLIS y materiales CC0 reutilizables entre escenas.
+## Folders
+- `01_input/<name>/`: `reference.png` (it rules) and more optional views, **or** only a `.txt`. Optional: `notes.txt` (style, scale),
+  `objects.json` (manual list, replaces the LLM), `objects/<object>.png` (your own photo of an object).
+- `output/<name>/`: `scene.blend`, `scene.glb`, `scene.fbx`, `objects/<obj>/SM_<obj>.*`, `layout.json`, `import_into_unreal.py`,
+  `render_vs_reference.png`, `render_view2.png`, `report.json`. `work/` keeps the intermediate state.
+- `library/`: TRELLIS models and CC0 materials reusable across scenes.
+- `01_entrada/`, `salida/`, `library/objetos/`, `library/materiales/`: left by the Spanish version. Do not touch them; `scripts/migrate_legacy.py`
+  copies them to the folders above (`docs/migration.md`).
 
-## Etapas (`scripts/escena.py`, LangGraph)
-preparar → analizar → medir → maqueta → objetos → materiales → ensamblar → revisar → (ensamblar | exportar)
+## Stages (`scripts/scene.py`, LangGraph)
+prepare → analyze → measure → blockout → objects → materials → assemble → review → (assemble | export)
 
-## Cómo tomar el control a mano
-1. `--revision pausas`, mira `salida/<nombre>/maqueta_vs_referencia.png`.
-2. Edita `salida/<nombre>/trabajo/escena.json` (`pos` en metros, `giro` en radianes, `medidas`, `escala`) o `analisis.json`.
-3. Sigue con `--continuar`, o `--desde <etapa>` para rehacer solo esa parte.
+## How to take control by hand
+1. `--review-mode pauses`, look at `output/<name>/blockout_vs_reference.png`.
+2. Edit `output/<name>/work/scene.json` (`pos` in meters, `rot` in radians, `size`, `scale`) or `analysis.json`.
+3. Continue with `--resume`, or `--from-stage <stage>` to redo only that part.
 
-## Proveedores de IA
-`config.yaml → llm.proveedores`. Cualquier servidor compatible con OpenAI es una entrada más (`tipo: openai`, `base_url`, `clave_env`).
-Roles: `analista_vision`, `modelador_codigo`, `revisor`. Un fallo del LLM nunca detiene el flujo.
+## AI providers
+`config.yaml → llm.providers`. Any OpenAI-compatible server is one more entry (`kind: openai`, `base_url`, `key_env`).
+Roles: `vision_analyst`, `code_modeler`, `reviewer`. An LLM failure never stops the flow.
 
-## Reglas
-- **No cierres procesos ni programas que no hayas abierto tú** (ComfyUI, LM Studio, Blender, python): pueden ser del usuario. Si falta memoria o
-  algo no responde, dilo y para; no lo arregles a la fuerza.
-- Si el script falla dos veces con el mismo error, no sigas probando: enseña el error al usuario.
-- Nunca escribas claves en archivos: solo variables de entorno (`clave_env`).
-- **No uses proveedores de pago** (openai, claude, openrouter, gemini) salvo que el usuario lo pida.
-- No pongas rutas de un equipo concreto en el código ni en `config.yaml`: van en `config.local.yaml`, que git ignora.
-- Todo módulo, clase y función lleva su docstring en español (lo vigila una prueba).
-- No borres nada de `salida/` ni de `library/` sin preguntar.
-- ComfyUI y LM Studio no caben a la vez en memoria: el flujo los alterna. No cargues modelos mientras corre.
-- Para añadir un tipo de objeto: una entrada en `scripts/catalogo.yaml` y, si es de superficie dura, una función en `scripts/blender/plantillas.py`.
+## Rules
+- **Do not close processes or programs you did not open yourself** (ComfyUI, LM Studio, Blender, python): they may be the user's. If memory runs out or
+  something does not answer, say so and stop; do not fix it by force.
+- If the script fails twice with the same error, do not keep trying: show the error to the user.
+- Never write keys in files: only environment variables (`key_env`).
+- **Do not use paid providers** (openai, claude, openrouter, gemini) unless the user asks.
+- Do not put paths of a specific PC in the code or in `config.yaml`: they go in `config.local.yaml`, which git ignores.
+- Every module, class and function has its docstring in English (a test watches it).
+- Do not delete anything in `output/`, `library/`, `salida/` or `01_entrada/` without asking.
+- ComfyUI and LM Studio do not fit in memory at the same time: the flow alternates them. Do not load models while it runs.
+- To add an object kind: an entry in `scripts/catalog.yaml` and, if it is hard-surface, a function in `scripts/blender/templates.py`.

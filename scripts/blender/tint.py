@@ -12,7 +12,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).parent))
 import util  # noqa: E402
 
-UNTOUCHABLE = ("metal", "black", "legs", "edge_band", "rubber", "low", "handle", "panel", "sphere", "baseboard", "counter", "bar", "flower", "vase_", "stems", "interior", "bark", *(f"book{i}" for i in range(6)))
+UNTOUCHABLE = ("metal", "black", "legs", "edge_band", "rubber", "low", "handle", "panel", "sphere", "baseboard", "counter", "bar", "flower", "vase", "stems", "interior", "bark", *(f"book{i}" for i in range(6)))
 
 
 for t in json.loads(Path(sys.argv[sys.argv.index("--") + 1]).read_text(encoding="utf-8")):

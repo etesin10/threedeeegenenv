@@ -9,7 +9,7 @@ import os
 
 import unreal
 
-ROOT = os.environ.get("SCENE3D_DIR") or os.path.dirname(os.path.abspath(__file__))
+ROOT = os.environ.get("SCENE3D_DIR") or os.environ.get("ESCENA3D_DIR") or os.path.dirname(os.path.abspath(__file__))
 with open(os.path.join(ROOT, "layout.json"), encoding="utf-8") as fh:
     L = json.load(fh)
 TARGET = f"/Game/Scenes/{L['name']}"
@@ -63,7 +63,7 @@ for i, l in enumerate(L.get("lights", [])):
     ac = actors.spawn_actor_from_class(category, unreal.Vector(*l.get("position", [0, 0, 0])), rot(l["rotation"]) if "rotation" in l else unreal.Rotator())
     ac.light_component.set_light_color(unreal.LinearColor(*l["color"], 1))
     ac.light_component.set_intensity(l["intensity"])
-    ac.set_actor_label(f"luz_{l['kind']}_{i}")
+    ac.set_actor_label(f"light_{l['kind']}_{i}")
     ac.set_folder_path(FOLDER)
 if L.get("exterior"):
     for category in (unreal.SkyAtmosphere, unreal.SkyLight):

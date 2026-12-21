@@ -44,9 +44,9 @@ def build(e):
     mats = e.get("materials") or {}
     for o in objs:
         opening = o.data.materials[0].name.split(".")[0]
-        esp = mats.get(opening) or mats.get("body") or DEFAULT
+        spec = mats.get(opening) or mats.get("body") or DEFAULT
         if not o.get("uv_list"):
-            util.uv_cubic(o, esp.get("scale_m", 1.0), esp.get("rotate", False))
+            util.uv_cubic(o, spec.get("scale_m", 1.0), spec.get("rotate", False))
     for m in list(bpy.data.materials):
         opening = m.name.split(".")[0]
         util.material(m.name, mats.get(opening) or mats.get("body") or DEFAULT)

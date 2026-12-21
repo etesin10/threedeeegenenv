@@ -17,9 +17,9 @@ from layout import _edge, ray_plane
 
 # kind: (query for SAM 3, maximum, category, model, typical size cm, advantage when sharing pixels)
 VOCABULARY = {
-    "sky": ("sky", 1, "zone", None, None, 0), "asphalt_": ("asphalt parking lot", 2, "zone", None, None, 0), "street": ("road", 2, "zone", None, None, 0),
+    "sky": ("sky", 1, "zone", None, None, 0), "asphalt": ("asphalt parking lot", 2, "zone", None, None, 0), "street": ("road", 2, "zone", None, None, 0),
     "lawn": ("grass", 4, "zone", None, None, 0), "soil": ("soil", 4, "zone", None, None, 0), "sidewalk": ("sidewalk", 2, "zone", None, None, 0),
-    "curb_": ("curb", 4, "zone", None, None, 0), "trail": ("stone path", 2, "zone", None, None, 0), "gravel": ("gravel", 2, "zone", None, None, 0),
+    "curb": ("curb", 4, "zone", None, None, 0), "trail": ("stone path", 2, "zone", None, None, 0), "gravel": ("gravel", 2, "zone", None, None, 0),
     "building": ("building", 6, "building", None, None, 0), "window": ("window", 30, "opening", None, None, 0),
     "gate": ("garage door", 4, "opening", None, None, .1), "door": ("door", 4, "opening", None, None, 0),
     "car": ("car", 24, "car", "sedan_car", [182, 455, 146], 0), "suv": ("suv", 12, "car", "suv", [188, 465, 170], 0),
@@ -31,8 +31,8 @@ VOCABULARY = {
     "rock": ("boulder", 40, "rock", "rock", [70, 50, 45], 0), "slab": ("paving stone", 40, "slab", None, None, 0),
     "signal": ("sign post", 6, "post", "signal", [35, 5, 180], 0),
 }
-FLOORS = {"street": "asphalt_", "asphalt_": "asphalt_", "lawn": "lawn", "soil": "soil", "sidewalk": "sidewalk", "curb_": "sidewalk", "trail": "soil", "gravel": "gravel"}
-CATEGORIES = ["asphalt_", "lawn", "soil", "sidewalk", "gravel"]                     # order of the terrain map indices
+FLOORS = {"street": "asphalt", "asphalt": "asphalt", "lawn": "lawn", "soil": "soil", "sidewalk": "sidewalk", "curb": "sidewalk", "trail": "soil", "gravel": "gravel"}
+CATEGORIES = ["asphalt", "lawn", "soil", "sidewalk", "gravel"]                     # order of the terrain map indices
 WORDS_EXT = re.compile(r"\b(exterior|jardin|jardín|calle|edificio|fachada|parque|bosque|aparcamiento|carretera|plaza|playa|"
                           r"outdoor|street|building|facade|park|forest|parking|road|courtyard)\b", re.I)
 PAINTS = {"white": [.80, .80, .79], "silver": [.56, .57, .58], "gray": [.28, .29, .31], "black": [.05, .05, .055], "red": [.55, .05, .06],
@@ -155,16 +155,16 @@ def build(P: np.ndarray, f: float, dets: list[dict], cfg: dict, img: np.ndarray,
     objs = _objects(dets, v, buildings)
     e = {"W": W, "H": H, "f": f, "frame": {"R": frame["R"].tolist(), "t": frame["t"].tolist()}, "walls": {}, "windows": [],
          "floor_quality": float(frame["floor_quality"]), "ceiling": 0.0, "objects": objs}
-    ter = _terrain(dets, v, buildings)
-    L = ter["limits"]
+    terr = _terrain(dets, v, buildings)
+    L = terr["limits"]
     e["limits"] = {"x0": L[0], "x1": L[1], "y0": L[2], "y1": L[3]}
-    e["exterior"] = {"terrain": ter, "buildings": buildings, "slabs": _slabs(dets, v)}
+    e["exterior"] = {"terrain": terr, "buildings": buildings, "slabs": _slabs(dets, v)}
     e["center"] = [float(np.median([o["pos"][0] for o in objs] or [0])), min(cap * .5, 14.0), 1.5]
     return e
 
 
 # ------------------------------------------------------------------ buildings
-AXES = {"front": (1, -1), "mira_der": (0, 1), "faces_left": (0, -1)}            # (axis of the normal, sign)
+AXES = {"front": (1, -1), "faces_right": (0, 1), "faces_left": (0, -1)}            # (axis of the normal, sign)
 
 
 def _building(d, v: View, openings, clutter, principal: bool, n: int) -> dict | None:
@@ -250,13 +250,13 @@ def _volume(v, me, face, axis, sg, flat, tol, principal):
     k = np.clip(((u - u0) / (u1 - u0) * n).astype(int), 0, n - 1)
     top = np.array([np.percentile(z[k == i], 99) if (k == i).sum() > 3 else np.nan for i in range(n)])
     c = u0 + (np.arange(n) + .5) * (u1 - u0) / n
-    hay = np.isfinite(top)
+    present = np.isfinite(top)
     # a tree in front cuts the edge: the valleys of the profile are skipped
-    env = ndimage.maximum_filter1d(np.where(hay, top, -9), max(3, int(5 / ((u1 - u0) / n))))
-    hay &= np.where(hay, top, -9) > env - .7
-    if hay.sum() < 3:
+    env = ndimage.maximum_filter1d(np.where(present, top, -9), max(3, int(5 / ((u1 - u0) / n))))
+    present &= np.where(present, top, -9) > env - .7
+    if present.sum() < 3:
         return None
-    profile = np.interp(c, c[hay], ndimage.median_filter(top[hay], 5, mode="nearest"))
+    profile = np.interp(c, c[present], ndimage.median_filter(top[present], 5, mode="nearest"))
     pts = _simplify(np.column_stack([np.r_[u0, c[1:-1], u1], profile]), .15 if principal else .6)
     return {"face": face, "flat": float(flat), "u0": float(u0), "u1": float(u1), "profile": pts.tolist(), "z0": None,
             "z_base": float(np.percentile(z, 2)), "px": int(s.sum())}
@@ -391,7 +391,7 @@ def _plant(base, o, v, m, q, yc, p, width, height, col):
     t, b = o["kind"], _edge(base["bbox"], v.W, v.H)
     height = max(height, .15)
     if t in ("conifer", "tree"):
-        if b["left_"] or b["der"]:
+        if b["left"] or b["right"]:
             width = max(width, .55 * height)
         cx = float((p[0, 0] + p[1, 0]) / 2)
         if t == "tree":                               # the trunk says where it is, not the crown
@@ -399,7 +399,7 @@ def _plant(base, o, v, m, q, yc, p, width, height, col):
             low = ys > ys.max() - .1 * (ys.max() - ys.min())
             cx = float(ray_plane([np.median(xs[low])], [ys.max()], v.c, 1, yc)[0, 0])
         w = min(width, height)
-        return [{**base, "pos": [cx, yc + .12 * w, 0.0], "size": [w, w, height * (1.1 if b["arr"] else 1)], "color": col,
+        return [{**base, "pos": [cx, yc + .12 * w, 0.0], "size": [w, w, height * (1.1 if b["top"] else 1)], "color": col,
                  "coverage": float(m.sum() / max(m.any(1).sum() * m.any(0).sum(), 1))}]
     if t == "bush" and _thin_sheet(v.img, m):        # long upright leaves (lavender without flower, agapanthus...)
         t, base = "mata_fina", {**base, "kind": "mata_fina", "template": "clump"}
@@ -567,7 +567,7 @@ def _terrain(dets, v: View, buildings) -> dict:
     H, W = v.H, v.W
     cat_map = np.full((H, W), -1)
     for d in sorted((d for d in dets if d["obj"]["kind"] in FLOORS),
-                    key=lambda d: d["score"] + (.3 if d["obj"]["kind"] in ("curb_", "sidewalk", "trail") else 0)):
+                    key=lambda d: d["score"] + (.3 if d["obj"]["kind"] in ("curb", "sidewalk", "trail") else 0)):
         cat_map[geo.load_mask(d["mask"])] = CATEGORIES.index(FLOORS[d["obj"]["kind"]])
     bases = np.full((H, W), -1)                        # under a plant there is soil; under a car, asphalt
     for d in dets:
@@ -575,7 +575,7 @@ def _terrain(dets, v: View, buildings) -> dict:
             m = geo.load_mask(d["mask"])
             y0, y1 = d["bbox"][1], d["bbox"][3]
             m[:int(y1 - max(3, .25 * (y1 - y0)))] = False
-            bases[m] = CATEGORIES.index("asphalt_" if d["obj"]["category"] == "car" else "soil")
+            bases[m] = CATEGORIES.index("asphalt" if d["obj"]["category"] == "car" else "soil")
     level_z = np.where(v.ok, v.Q[..., 2] - v.z(np.nan_to_num(v.Q[..., 1])), 9)
     cat_map[(level_z > .5) | (level_z < -.8)] = -1              # what sticks out is not ground
     cat_map = np.where(cat_map < 0, bases, cat_map)
@@ -608,7 +608,7 @@ def _terrain(dets, v: View, buildings) -> dict:
         s = (cat_map == i) & (level_z < .3)
         if s.sum() > 150:
             colors[n] = mt.mask_color(v.img, s, (25, 75))
-    return {"x": X.round(3).tolist(), "y": Y.round(3).tolist(), "category": C.astype(int).tolist(), "profile": v.profile.tolist(), "raise_": raise_.round(3).tolist(),
+    return {"x": X.round(3).tolist(), "y": Y.round(3).tolist(), "category": C.astype(int).tolist(), "profile": v.profile.tolist(), "elevation": raise_.round(3).tolist(),
             "categories": CATEGORIES, "colors": colors, "limits": [float(X[0]), float(X[-1]), float(Y[0]), float(Y[-1])]}
 
 

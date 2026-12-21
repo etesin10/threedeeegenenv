@@ -16,10 +16,15 @@ mapa cat_map
 masc masks_
 mata clump
 mover move_to
-mundo world_
+mundo world
+der right
+arr top
+aba bottom
+mira_der faces_right
+copete backsplash
 picos peaks
 prof depth_
-radio radius_
+radio radius
 rojo red
 sala synthetic_room
 signo sign
@@ -47,7 +52,7 @@ es_exterior is_exterior
 breve brief
 nom label
 arq arch
-rol role_
+rol role
 que what
 di add
 cod code_
@@ -189,7 +194,7 @@ altos heights
 altura_camara_m camera_height_m
 altura_cm height_cm
 altura_techo_m ceiling_height_m
-alza raise_
+alza elevation
 ambiente ambience
 analisis analysis
 analista_vision vision_analyst
@@ -227,7 +232,7 @@ Arquitectura Architecture
 arrancar start
 arriba up
 asegurar ensure
-asfalto asphalt_
+asfalto asphalt
 aspecto aspect
 aviso warning
 avisos warnings
@@ -251,7 +256,7 @@ bisel bevel
 blender_abierto blender_open
 bordes edges
 borde edge
-bordillo curb_
+bordillo curb
 botella bottle
 BRONCE BRONZE
 bucle loop
@@ -572,7 +577,7 @@ guardar_json save_json
 guardar_pixeles save_pixels
 guardar_texturas save_textures
 hab room
-habitacion room_
+habitacion room
 habitual usual
 hacer_mosaico make_tiling
 hacia toward
@@ -610,10 +615,10 @@ intentos attempts
 interrumpido interrupted
 INTOCABLES UNTOUCHABLE
 inventado invented
-izq left_
+izq left
 izquierda left
 jarra jug
-jarron vase_
+jarron vase
 k32 k32
 lado side
 lado_a_lado side_by_side
@@ -896,7 +901,7 @@ raro odd
 rayo_plano ray_plane
 RE_ETAPA RE_STAGE
 recorte crop
-redonda round_
+redonda round
 REDONDOS ROUND
 ref_problemas ref_problems
 ref_usuario ref_user
@@ -958,7 +963,7 @@ serie series
 servicio service
 servidor server
 sigue continues
-siguiente next_
+siguiente next
 silla chair
 silla_1 chair_1
 sillon armchair
@@ -1019,7 +1024,7 @@ texturas textures
 tiempos_s times_s
 tierra soil
 timeout_referencia_s reference_timeout_s
-tinte tint_
+tinte tint
 tipo kind
 tipo_de kind_of
 tipos kinds
@@ -1081,7 +1086,7 @@ vidrio glass
 vidrio_jarron vase_glass
 vieja old
 viejo old_
-vinilo vinyl_
+vinilo vinyl
 vistas views
 visto seen
 vocabulario vocabulary

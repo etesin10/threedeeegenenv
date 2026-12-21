@@ -85,8 +85,8 @@ def review(cfg: dict) -> list[tuple[str, str, str]]:
             add(bool(os.environ.get(p["key_env"])), f"LLM: {prov} (paid)", f"variable {p['key_env']}" + ("" if os.environ.get(p["key_env"]) else " not defined"), optional=True)
         else:
             try:
-                hay = {m["id"] for m in requests.get(p["base_url"].rstrip("/") + "/models", timeout=5).json()["data"]}
-                missing_ = [m for m in wants if m not in hay]
+                present = {m["id"] for m in requests.get(p["base_url"].rstrip("/") + "/models", timeout=5).json()["data"]}
+                missing_ = [m for m in wants if m not in present]
                 add(not missing_, f"LLM: {prov}", "missing models " + ", ".join(missing_) if missing_ else ", ".join(wants), optional=True)
             except (requests.RequestException, ValueError, KeyError, TypeError):
                 add(False, f"LLM: {prov} does not answer at {p['base_url']}", "open it, or use --llm none", optional=True)
@@ -98,9 +98,9 @@ def main() -> int:
     r = review(load_config())
     for level, what, detail in r:
         print(f"[{ {'ok': ' ok  ', 'warning': 'warning', 'missing': 'MISSING'}[level] }] {what}" + (f": {detail}" if detail else ""))
-    mal = sum(n == "missing" for n, _, _ in r)
-    print("\n" + ("Ready to generate scenes." if not mal else f"Missing{'n' if mal > 1 else ''} {mal} cosa{'s' if mal > 1 else ''} essential{'s' if mal > 1 else ''}."))
-    return 1 if mal else 0
+    bad = sum(n == "missing" for n, _, _ in r)
+    print("\n" + ("Ready to generate scenes." if not bad else f"{bad} essential thing{'s are' if bad > 1 else ' is'} missing."))
+    return 1 if bad else 0
 
 
 if __name__ == "__main__":

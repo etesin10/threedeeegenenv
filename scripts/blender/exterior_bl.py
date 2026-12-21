@@ -42,7 +42,7 @@ def terrain(E, arch, mats, boxes):
     X, Y, C = np.array(T["x"]), np.array(T["y"]), np.array(T["category"])
     pf = np.array(T["profile"])
     raise_ = np.zeros((len(X), len(Y)))
-    a = np.array(T["raise_"])
+    a = np.array(T["elevation"])
     for i, j in ((0, 0), (1, 0), (0, 1), (1, 1)):           # the curb lifts its four corners
         raise_[i:i + a.shape[0], j:j + a.shape[1]] = np.maximum(raise_[i:i + a.shape[0], j:j + a.shape[1]], a)
     GX, GY = np.meshgrid(X, Y, indexing="ij")
@@ -79,7 +79,7 @@ def _local(y):
     p = y["flat"]
     if y["face"] == "front":
         return Matrix.Translation((0, p, 0))
-    if y["face"] == "mira_der":                             # u -> y, inward -> -x
+    if y["face"] == "faces_right":                             # u -> y, inward -> -x
         return Matrix(((0, -1, 0, p), (1, 0, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1)))
     return Matrix(((0, 1, 0, p), (1, 0, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1)))
 
@@ -120,7 +120,7 @@ def buildings(E, arch, put, mats, boxes):
                     z = max(z, h["z1"])
                 arch(put(_roof_prism(a, c, 0, G, (z, z), (zt(a), zt(c)), mat), M), f"{label}_wall{i}_t", mat)
             ult = f"facade_{k}_{len(segs) - 1}"
-            for side, (a, c), mat in (("left_", (y["u0"], y["u0"] + G), f"facade_{k}_0"), ("der", (y["u1"] - G, y["u1"]), ult)):
+            for side, (a, c), mat in (("left", (y["u0"], y["u0"] + G), f"facade_{k}_0"), ("right", (y["u1"] - G, y["u1"]), ult)):
                 arch(put(_roof_prism(a, c, G, y["back"], (base, base), (zt(a), zt(c)), mat), M), f"{label}_{side}", mat)
             arch(put(_roof_prism(y["u0"], y["u1"], y["back"] - .1, y["back"], (base, base), (zt(y["u0"]), zt(y["u1"])), ult), M), f"{label}_back", ult)
             # interior: floor slabs and a partition, so the glass shows depth
@@ -181,7 +181,7 @@ def _module(h, label, arch, put, M, G, boxes):
 
 def sky(S, ext, light, col_lights):
     """Poly Haven HDRI (without its sun disc) + a sun light in the same direction."""
-    w = bpy.data.worlds.new("world_")
+    w = bpy.data.worlds.new("world")
     w.use_nodes = True
     nt, L = w.node_tree, w.node_tree.links
     N = nt.nodes

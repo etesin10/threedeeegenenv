@@ -1,65 +1,69 @@
-# HANDOFF de Escenas3D
+# Escenas3D HANDOFF
 
-Para quien siga con esto: persona, Claude Code, Codex, OpenCode u otro agente. Reglas de trabajo en `AGENTS.md`; uso y arquitectura en `docs/escenas.md`.
+For whoever carries on with this: a person, Claude Code, Codex, OpenCode or another agent. Working rules in `AGENTS.md`; usage and how it works in `docs/scenes.md`.
 
-## Estado
-Al 2026-12-19, el flujo termina solo en interiores y exteriores, con y sin LLM. Repositorio: https://github.com/etesin10/threedeeegenenv (rama `main`).
-Ya no depende de Pipeline3D: lo que se usaba de allí está copiado y adaptado aquí.
+## Status
+As of 2026-12-21, the flow finishes by itself on interiors and exteriors, with and without an LLM. Repository: https://github.com/etesin10/threedeeegenenv.
+The Spanish version is the `main` branch; this English version was made on 2026-12-21 (the names changed, the behaviour did not; see `docs/migration.md`).
+The scene names below are the folder names of the test scenes, which were made with the Spanish version.
 
-| Prueba | Resultado |
+| Test | Result |
 |---|---|
-| `exterior_madera`, `--llm lmstudio`, desde `preparar` | 11,2 min, 144 objetos, 8/10 según el revisor LLM. Los coches ya estaban en la biblioteca: la primera vez, unos 20 min más |
-| `exterior_sin_llm`, `--llm ninguno`, desde `preparar` | 9,6 min, 144 objetos, casi idéntica. Por reglas, 3,8/10: ver abajo |
-| `cocina_retro`, `--llm lmstudio` | 9/10. Desde cero, 28,4 min; repetida desde `medir` con los cambios de exteriores, 7,1 min |
-| `cocina_sin_llm`, `--llm ninguno` | 7,6/10 por reglas. Desde cero, 32,5 min; repetida desde `medir`, 11,2 min |
-| `ejemplo_texto`, solo texto y `--llm ninguno` | 31,7 min desde cero. Repetida desde `objetos`: 3,7 min, 5/10 por reglas |
-| Unreal 5.8 sin interfaz | Entran los 144 objetos del exterior y la arquitectura, en cm, con sol y cielo. El editor falla después, ya con todo colocado (ver abajo) |
-| `cocina_por_api`, enviada por la API con LM Studio | 31,2 min, 9/10 |
-| `rincon` (escena de ejemplo), en una copia recién clonada y sin biblioteca | 86,3 min, 6/10. Sus fallos (maceta duplicada, planta flotando, mesa cuadrada, libros de más) se corrigieron y se comprobaron en el render |
+| `exterior_madera` (wooden building), `--llm lmstudio`, from `prepare` | 11.2 min, 144 objects, 8/10 according to the LLM reviewer. The cars were already in the library: the first time, about 20 more min |
+| `exterior_sin_llm`, `--llm none`, from `prepare` | 9.6 min, 144 objects, almost identical. By rules, 3.8/10: see below |
+| `cocina_retro` (kitchen), `--llm lmstudio` | 9/10. From scratch, 28.4 min; repeated from `measure` with the exterior changes, 7.1 min |
+| `cocina_sin_llm`, `--llm none` | 7.6/10 by rules. From scratch, 32.5 min; repeated from `measure`, 11.2 min |
+| `ejemplo_texto`, text only and `--llm none` | 31.7 min from scratch. Repeated from `objects`: 3.7 min, 5/10 by rules |
+| Headless Unreal 5.8 | The 144 objects of the exterior and the architecture get in, in cm, with sun and sky. The editor fails afterwards, with everything already placed (see below) |
+| `cocina_por_api`, sent through the API with LM Studio | 31.2 min, 9/10 |
+| `rincon` (sample scene, now `reading_nook`), in a freshly cloned copy without library | 86.3 min, 6/10. Its faults (duplicated pot, floating plant, square table, extra books) were fixed and checked on the render |
+| `kitchen_english`, English version, same photo as `cocina_por_api`, through the API | KITCHEN_RESULT |
 | Tests | 148 |
 
-**Sin probar:** otro equipo (NVIDIA, menos memoria, Linux), Ollama, los proveedores de pago (solo tests de la petición), las pausas en una escena real, más exteriores que
-el del edificio de madera, un exterior a partir de texto, y ver las escenas en el editor de Unreal con gráficos.
+**Not tested:** another PC (NVIDIA, less memory, Linux), Ollama, the paid providers (only tests of the request), pauses in a real scene, exteriors other than
+the wooden building, an exterior from text, and viewing the scenes in the Unreal editor with graphics.
 
-**Defectos conocidos**
-- La nota por reglas mide el solape de siluetas. En exteriores sale baja (muchas cosas pequeñas o medio tapadas): mira el render.
-- Coches: 3 modelos para todos. Los que se ven poco pueden quedar girados. El que se ve a medias se coloca por tamaño.
-- El edificio no reproduce el tercer piso pequeño, los aleros intermedios, el balcón ni el rótulo.
-- Las flores rojas y las moradas se juntan en pocos modelos, así que se pierde parte de la variedad de color.
-- Sin LLM, un jarrón sin color propio se toma por vidrio aunque sea de cerámica blanca.
-- La estufa y los armarios son plantillas: se parecen a los de la foto, pero no son idénticos.
-- En el rincón, la mesa auxiliar sale más clara que en la imagen.
-- Unreal sin interfaz (`-nullrhi`) termina con un error fatal después de importar. Falta probar si ocurre en el editor normal.
+**Known defects**
+- The rule-based score measures silhouette overlap. In exteriors it comes out low (many small or half-hidden things): look at the render.
+- Cars: 3 models for all of them. The ones barely seen may end up rotated. The half-seen one is placed by size.
+- The building does not reproduce the small third floor, the intermediate eaves, the balcony or the sign.
+- Red and purple flowers are merged into a few models, so part of the color variety is lost.
+- Without an LLM, a vase without color of its own is taken for glass even if it is white ceramic.
+- The stove and the cabinets are templates: they look like the ones in the photo, but are not identical.
+- In the reading nook, the side table comes out lighter than in the image.
+- Headless Unreal (`-nullrhi`) ends with a fatal error after importing. It remains to be tested whether it happens in the normal editor.
 
-## Dónde está cada cosa
-| Archivo | Qué contiene |
+## Where each thing is
+| File | What it contains |
 |---|---|
-| `scripts/escena.py` | CLI, grafo de LangGraph y las etapas |
-| `scripts/analisis.py`, `catalogo.yaml` | Lista de objetos y vocabulario |
-| `scripts/vision.py`, `geometria.py` | SAM 3, MoGe-2, cámara, suelo, paredes, ajuste de pose |
-| `scripts/disposicion.py` | De máscaras a cajas con medidas; armarios, ventanas, cortinas, apoyos |
-| `scripts/api.py`, `scripts/api_cola.py`, `scripts/api_procesos.py` | API local y su cola (`docs/api.md`); llama a `escena.py` sin modificarlo |
-| `scripts/exterior.py` | Exteriores: terreno, fachadas, plantas, coches y losas a partir de las máscaras |
-| `scripts/objetos.py` | Referencias, TRELLIS.2, texturas de la foto, modelos escritos por el LLM |
-| `scripts/materiales.py`, `comparar.py` | Poly Haven, color, contraste, reparto de luz y corrección |
-| `scripts/cerebro.py` | Proveedores de LLM y memoria de LM Studio |
-| `scripts/puente_mcp.py` | Ejecuta esos mismos scripts en el Blender abierto, por el addon MCP |
-| `scripts/blender/` | Plantillas (`naturaleza.py`: plantas y rocas), montaje (`exterior_bl.py`), tinte, retoques (`pulir.py`, `pintar.py`) y exportación |
-| `scripts/comfy_client.py`, `workflows.py`, `checks.py` | Cliente de ComfyUI, sus grafos y controles de calidad |
-| `scripts/descargar_modelos.py`, `comprobar_equipo.py` | Instalación en otro equipo |
-| `tests/` | `.venv\Scripts\python -m pytest -q tests` (segundos, sin GPU ni red) |
+| `scripts/scene.py` | CLI, LangGraph graph and the stages |
+| `scripts/analysis.py`, `catalog.yaml` | Object list and vocabulary |
+| `scripts/vision.py`, `geometry.py` | SAM 3, MoGe-2, camera, floor, walls, pose fitting |
+| `scripts/layout.py` | From masks to boxes with sizes; cabinets, windows, curtains, supports |
+| `scripts/api.py`, `scripts/api_queue.py`, `scripts/api_processes.py` | Local API and its queue (`docs/api.md`); it calls `scene.py` without changing it |
+| `scripts/exterior.py` | Exteriors: terrain, facades, plants, cars and slabs from the masks |
+| `scripts/objects.py` | References, TRELLIS.2, textures from the photo, models written by the LLM |
+| `scripts/materials.py`, `compare.py` | Poly Haven, color, contrast, light distribution and correction |
+| `scripts/brain.py` | LLM providers and LM Studio memory |
+| `scripts/mcp_bridge.py` | Runs those same scripts in the open Blender, through the MCP addon |
+| `scripts/blender/` | Templates (`nature.py`: plants and rocks), assembly (`exterior_bl.py`), tint, touch-ups (`polish.py`, `paint.py`) and export |
+| `scripts/comfy_client.py`, `workflows.py`, `checks.py` | ComfyUI client, its graphs and quality checks |
+| `scripts/download_models.py`, `check_setup.py` | Installation on another PC |
+| `scripts/legacy_names.py`, `migrate_legacy.py` | Spanish names still accepted, and copying Spanish-version scenes |
+| `tests/` | `.venv\Scripts\python -m pytest -q tests` (seconds, without GPU or network) |
 
-## Lo que conviene saber
-- **Nada de rutas fijas.** Lo propio de cada equipo va en `config.local.yaml`, que git ignora.
-- **Una corrida a la vez.** Hay un cerrojo. Recargar el modelo residente de LM Studio tarda cerca de 2 min y cuenta como parte de la corrida.
-- **El color lo manda la foto.** El LLM llegó a describir un gallo marrón como verde, y FLUX le hizo caso. Por eso se quitan los colores del texto.
-- **El brillo de la foto no es el color del mueble.** Los armarios comparten color y la luz se resuelve aparte (`comparar.resolver_luces`).
-- `qwen4-35b-a3b` no carga en LM Studio (falla su vocabulario); se usa `qwen/qwen3.8-27b`.
-- TRELLIS.2 tarda más con objetos macizos: un azucarero, unos 10 min; una silla, 5. Bajar el remallado a 512 no lo acelera.
+## What is worth knowing
+- **No fixed paths.** What belongs to each PC goes in `config.local.yaml`, which git ignores.
+- **One run at a time.** There is a lock (`logs/running.lock`). Reloading LM Studio's resident model takes about 2 min and counts as part of the run.
+- **The photo rules the color.** The LLM once described a brown rooster as green, and FLUX obeyed it. That is why colors are removed from the text.
+- **The brightness of the photo is not the color of the furniture.** The cabinets share a color and the light is solved separately (`compare.solve_lights`).
+- `qwen4-35b-a3b` does not load in LM Studio (its vocabulary fails); `qwen/qwen3.8-27b` is used.
+- TRELLIS.2 takes longer with solid objects: a sugar bowl, about 10 min; a chair, 5. Lowering the remesh to 512 does not speed it up.
+- The prompts sent to the LLM and to FLUX.2 are now in English. The catalog still has Spanish synonyms in `words`, on purpose, so Spanish descriptions keep working.
 
-## Siguiente
-1. Probar más fotos: dormitorio, baño, otros exteriores.
-2. Aleros, balcones y pisos retranqueados en los edificios.
-3. Más plantillas (sofá, cama, lavabo) para depender menos de TRELLIS.2.
-4. Texturas PBR con Comfy Tatami, si funciona en ROCm y se aprueba la descarga.
-5. Vidrio en Unreal: el FBX pierde la transparencia.
+## Next
+1. Try more photos: bedroom, bathroom, other exteriors.
+2. Eaves, balconies and set-back floors in the buildings.
+3. More templates (sofa, bed, washbasin) to depend less on TRELLIS.2.
+4. PBR textures with Comfy Tatami, if it works on ROCm and the download is approved.
+5. Glass in Unreal: FBX loses the transparency.

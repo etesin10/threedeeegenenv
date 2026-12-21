@@ -1,86 +1,89 @@
-# Configuración
+# Configuration
 
-## Dónde está cada cosa
-| Archivo | Qué guarda | ¿Se sube a git? |
+## Where each thing is
+| File | What it holds | Pushed to git? |
 |---|---|---|
-| `config.yaml` | Todos los ajustes, con sus valores por defecto | sí |
-| `config.local.yaml` | Lo propio de tu equipo. Manda sobre el anterior | no |
-| `config.local.ejemplo.yaml` | Plantilla para crear el tuyo | sí |
-| `scripts/catalogo.yaml` | Tipos de objeto: palabras, medidas típicas y cómo se construyen | sí |
-| `01_entrada/<escena>/objetos.json`, `notas.txt` | Ajustes de una sola escena ([detalle](escenas.md#entrada-01_entradanombre)) | no |
-| `.opencode/commands/`, `AGENTS.md` | Instrucciones para agentes | sí |
-| `.vscode/tasks.json` | Tareas de VS Code (*Terminal > Ejecutar tarea*) | sí |
+| `config.yaml` | Every setting, with its default value | yes |
+| `config.local.yaml` | What belongs to your PC. It overrides the previous one | no |
+| `config.local.example.yaml` | Template to create yours | yes |
+| `scripts/catalog.yaml` | Object kinds: words, typical sizes and how they are built | yes |
+| `01_input/<scene>/objects.json`, `notes.txt` | Settings of a single scene ([details](scenes.md#input-01_inputname)) | no |
+| `.opencode/commands/`, `AGENTS.md` | Instructions for agents | yes |
+| `.vscode/tasks.json` | VS Code tasks (*Terminal > Run Task*) | yes |
 
-En `config.local.yaml` pon solo lo que cambie; lo demás sale de `config.yaml`. Si hay un error de escritura, el programa lo dice al arrancar.
+In `config.local.yaml` put only what changes; the rest comes from `config.yaml`. If there is a typo, the program says so when it starts.
+A `config.local.yaml` written for the Spanish version (`comando_arranque`, `proveedor`, `ninguno`...) still works: it prints a warning
+with the new name of each key. See [migration.md](migration.md).
 
-## Ajustes de `config.yaml`
-| Ajuste | Por defecto | Qué hace |
+## `config.yaml` settings
+| Setting | Default | What it does |
 |---|---|---|
-| `comfyui.url` | `http://127.0.0.1:8188` | Dónde está ComfyUI |
-| `comfyui.comando_arranque` | `null` | Orden para abrirlo si está cerrado |
-| `comfyui.carpeta_modelos` | `null` | Carpeta `models`. Vacía, se le pregunta a ComfyUI |
-| `comfyui.timeout_referencia_s`, `timeout_3d_s` | 600, 3600 | Espera máxima por imagen y por modelo 3D |
-| `llm.proveedor` | `lmstudio` | Cerebro por defecto |
-| `llm.modelo_residente` | `null` | Modelo que se deja en LM Studio al acabar si no había ninguno |
-| `llm.lms_exe` | `auto` | Programa `lms` de LM Studio |
-| `revision` | `nunca` | `pausas` para parar en maqueta, objetos y revisar |
-| `agente.max_rondas_revision` | 2 | Rondas de corrección |
-| `agente.max_reintentos_objeto` | 1 | Reintentos por objeto |
-| `agente.semilla` | 42 | Cámbiala para obtener otra versión |
-| `modelos.*`, `vision.sam3`, `vision.moge` | | Nombres de los [modelos](modelos.md) |
-| `vision.umbral_deteccion` | 0.5 | Más bajo encuentra más objetos, y más falsos |
-| `vision.altura_techo_m` | 2.44 | Altura del techo |
-| `objetos.resolucion_forma` | 1024 | Detalle de TRELLIS.2. Con 1536 tarda unas tres veces más |
-| `objetos.triangulos`, `textura` | 8000 a 25000, 2048 | Tamaño de cada modelo |
-| `objetos.max_objetos` | 25 | Modelos distintos que se generan, como mucho |
-| `referencia`, `trellis`, `texturas`, `mid_poly` | | Ajustes finos de FLUX.2, TRELLIS.2 y la malla |
-| `materiales.polyhaven`, `resolucion`, `limite_total_mb` | `true`, `1k`, 200 | Texturas de internet |
-| `render.motor`, `muestras`, `resolucion` | `CYCLES`, 96, 1024 | Imagen final. `BLENDER_EEVEE` es más rápido |
-| `blender.exe` | `auto` | El Blender más nuevo que haya |
-| `blender.modo` | `auto` | `auto`, `mcp` o `headless` ([detalle](escenas.md#blender-abierto-mcp-o-sin-interfaz)) |
-| `blender.mcp_host`, `mcp_puerto` | `127.0.0.1`, 9876 | Addon MCP |
+| `comfyui.url` | `http://127.0.0.1:8188` | Where ComfyUI is |
+| `comfyui.start_command` | `null` | Command to open it if it is closed |
+| `comfyui.models_folder` | `null` | The `models` folder. Empty: ComfyUI is asked |
+| `comfyui.reference_timeout_s`, `timeout_3d_s` | 600, 3600 | Maximum wait per image and per 3D model |
+| `llm.provider` | `lmstudio` | Default brain |
+| `llm.resident_model` | `null` | Model left in LM Studio at the end if there was none |
+| `llm.lms_exe` | `auto` | LM Studio's `lms` program |
+| `review_mode` | `never` | `pauses` to stop at blockout, objects and review |
+| `agent.max_review_rounds` | 2 | Correction rounds |
+| `agent.max_object_retries` | 1 | Retries per object |
+| `agent.seed` | 42 | Change it to get another version |
+| `models.*`, `vision.sam3`, `vision.moge` | | Names of the [models](models.md) |
+| `vision.detection_threshold` | 0.5 | Lower finds more objects, and more false ones |
+| `vision.ceiling_height_m` | 2.44 | Ceiling height |
+| `objects.shape_resolution` | 1024 | TRELLIS.2 detail. With 1536 it takes about three times longer |
+| `objects.triangles`, `texture` | 8000 to 25000, 2048 | Size of each model |
+| `objects.max_objects` | 25 | Different models generated, at most |
+| `reference`, `trellis`, `textures`, `mid_poly` | | Fine settings of FLUX.2, TRELLIS.2 and the mesh |
+| `materials.polyhaven`, `resolution`, `total_limit_mb` | `true`, `1k`, 200 | Textures from the internet |
+| `render.engine`, `samples`, `resolution` | `CYCLES`, 96, 1024 | Final image. `BLENDER_EEVEE` is faster |
+| `blender.exe` | `auto` | The newest Blender there is |
+| `blender.mode` | `auto` | `auto`, `mcp` or `headless` ([details](scenes.md#open-blender-mcp-or-headless)) |
+| `blender.mcp_host`, `mcp_port` | `127.0.0.1`, 9876 | MCP addon |
 
-## Variables de entorno
-| Variable | Para qué |
+## Environment variables
+| Variable | What for |
 |---|---|
-| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, `GEMINI_API_KEY` | Claves de los proveedores de pago. **Solo aquí, nunca en un archivo** |
-| `ESCENAS3D_API_PUERTO` | Puerto de la API (8765) |
-| `COMFY_MODELS` | Carpeta `models` para la descarga |
-| `ESCENA3D_DIR` | Carpeta de la escena para `importar_en_unreal.py`, si no está junto a él |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, `GEMINI_API_KEY` | Keys of the paid providers. **Only here, never in a file** |
+| `ESCENAS3D_API_PORT` | API port (8765) |
+| `COMFY_MODELS` | `models` folder for the download |
+| `SCENE3D_DIR` | Scene folder for `import_into_unreal.py`, if it is not next to it |
 
-## Proveedores de LLM
-Están en `llm.proveedores`. Hay tres papeles: `analista_vision`, `revisor` y `modelador_codigo`. Cualquier servidor compatible con OpenAI es una entrada más:
+## LLM providers
+They are in `llm.providers`. There are three roles: `vision_analyst`, `reviewer` and `code_modeler`. Any OpenAI-compatible server is one more entry:
 ```yaml
 llm:
-  proveedor: mi_servidor
-  proveedores:
-    mi_servidor:
-      tipo: openai
+  provider: my_server
+  providers:
+    my_server:
+      kind: openai
       base_url: http://127.0.0.1:8080/v1
-      clave_env: null
-      modelos: {analista_vision: modelo-con-vision, revisor: modelo-con-vision, modelador_codigo: otro-modelo}
+      key_env: null
+      models: {vision_analyst: model-with-vision, reviewer: model-with-vision, code_modeler: another-model}
 ```
-Probados de verdad: `lmstudio` y `ninguno`. `ollama`, `openai`, `claude`, `openrouter` y `gemini` están escritos, pero **nunca se han llamado**.
-Con Ollama, la memoria no se gestiona sola: si no cabe junto a ComfyUI, descarga el modelo tú. Si el LLM falla, la escena sigue con reglas.
+Really tested: `lmstudio` and `none`. `ollama`, `openai`, `claude`, `openrouter` and `gemini` are written, but **have never been called**.
+With Ollama, memory is not managed automatically: if it does not fit next to ComfyUI, unload the model yourself. If the LLM fails, the scene goes on with rules.
 
-## Opciones de `Escena.cmd`
-| Opción | Qué hace |
+## `Scene.cmd` options
+| Option | What it does |
 |---|---|
-| (ninguna) | Procesa todo lo pendiente de `01_entrada` |
-| `--escena NOMBRE` | Solo esa carpeta |
-| `--llm NOMBRE` | Proveedor, o `ninguno` |
-| `--revision pausas` | Para en maqueta, objetos y revisar |
-| `--continuar` | Sigue tras una pausa o un corte |
-| `--desde ETAPA` | Rehace desde `preparar`, `analizar`, `medir`, `maqueta`, `objetos`, `materiales`, `ensamblar`, `revisar` o `exportar` |
-| `--blender auto\|mcp\|headless` | Dónde se monta |
-| `--grafo` | Redibuja `docs/grafo.md` |
+| (none) | Processes everything pending in `01_input` |
+| `--scene NAME` | Only that folder |
+| `--llm NAME` | Provider, or `none` |
+| `--review-mode pauses` | Stops at blockout, objects and review |
+| `--resume` | Continues after a pause or a cut |
+| `--from-stage STAGE` | Redoes from `prepare`, `analyze`, `measure`, `blockout`, `objects`, `materials`, `assemble`, `review` or `export` |
+| `--blender auto\|mcp\|headless` | Where it is assembled |
+| `--graph` | Redraws `docs/graph.md` |
 
-Salida de `scripts\escena.py`: 0 bien, 1 alguna escena falló, 2 no existe la carpeta, 3 ya hay otra en marcha, 130 cortada con Ctrl+C.
+The Spanish options (`--escena`, `--revision pausas`, `--continuar`, `--desde objetos`...) still work, with a warning.
+Exit code of `scripts\scene.py`: 0 fine, 1 some scene failed, 2 the folder does not exist, 3 another one is already running, 130 cut with Ctrl+C.
 
-## Los demás programas
-| Doble clic | Opciones |
+## The other programs
+| Double click | Options |
 |---|---|
-| `Comprobar.cmd` | |
-| `Descargar-Modelos.cmd` | `--comprobar`, `--carpeta RUTA`, `--conexiones N` |
-| `Iniciar-API.cmd`, `Detener-API.cmd` | `--puerto N` |
-| `scripts\py.cmd ARCHIVO` | Ejecuta un script con el entorno del proyecto; lo crea si no existe. `--solo-instalar` solo lo crea |
+| `Check.cmd` | |
+| `Download-Models.cmd` | `--check`, `--folder PATH`, `--connections N` |
+| `Start-API.cmd`, `Stop-API.cmd` | `--port N` |
+| `scripts\py.cmd FILE` | Runs a script with the project environment; creates it if missing. `--install-only` only creates it |

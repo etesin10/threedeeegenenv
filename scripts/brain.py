@@ -112,7 +112,7 @@ class LMStudioManager:
         """`lms` is the path of the LM Studio program; empty = nothing is managed."""
         self.lms, self.log, self.ctx = lms, log, context
         self.active = bool(lms) and Path(lms).exists()
-        self.mio: str | None = None                     # model loaded by this run
+        self.mine: str | None = None                     # model loaded by this run
 
     def _run(self, *a, timeout=900) -> str:
         """Runs `lms` and returns what it prints. RuntimeError if it fails."""
@@ -153,7 +153,7 @@ class LMStudioManager:
             self._run("unload", "--all", timeout=120)
         self.log(f"  memory: loading {model} in LM Studio")
         self._run("load", model, "-y", "-c", str(self.ctx), "--parallel", "1", "--gpu", "max")
-        self.mio = model
+        self.mine = model
 
     def restore(self, default: str | None = None):
         """Reloads what was there at the start or, if there was nothing, `default`."""
@@ -164,14 +164,14 @@ class LMStudioManager:
             wanted = [{"key": default, "ctx": None}]
         for n in range(2):                             # an LM Studio failure does not spoil a finished scene
             try:
-                hay = {(x["modelKey"], x.get("contextLength")) for x in self.loaded()}
-                if not all(any(q["key"] == k and q["ctx"] in (None, c) for k, c in hay) for q in wanted):
+                present = {(x["modelKey"], x.get("contextLength")) for x in self.loaded()}
+                if not all(any(q["key"] == k and q["ctx"] in (None, c) for k, c in present) for q in wanted):
                     self._run("unload", "--all", timeout=120)
                     for q in wanted:
                         self.log(f"memory: reloading {q['key']} in LM Studio")
                         self._run("load", q["key"], "-y", *(["-c", str(q["ctx"])] if q.get("ctx") else []))
-                elif not wanted and self.mio in {k for k, _ in hay}:   # nothing was loaded: nothing is left either
-                    self._run("unload", self.mio, timeout=120)
+                elif not wanted and self.mine in {k for k, _ in present}:   # nothing was loaded: nothing is left either
+                    self._run("unload", self.mine, timeout=120)
                 break
             except Exception as e:
                 self.log(f"warning: could not restore LM Studio ({str(e)[:150]})")
@@ -233,10 +233,10 @@ class Brain:
             t0 = time.time()
             try:
                 res = extract(self._text(role_, system, prompt, images or [], max_tokens))
-                self.calls.append({"role_": role_, "model": self.prov["models"][role_], "s": round(time.time() - t0, 1), "ok": True})
+                self.calls.append({"role": role_, "model": self.prov["models"][role_], "s": round(time.time() - t0, 1), "ok": True})
                 return res
             except Exception as e:
-                self.calls.append({"role_": role_, "s": round(time.time() - t0, 1), "ok": False, "error": str(e)[:200]})
+                self.calls.append({"role": role_, "s": round(time.time() - t0, 1), "ok": False, "error": str(e)[:200]})
                 self.log(f"  [LLM {self.provider}/{role_}] attempt {n + 1}: {type(e).__name__}: {str(e)[:200]}")
         self.log("  [LLM] going on with fixed rules")
         return None
