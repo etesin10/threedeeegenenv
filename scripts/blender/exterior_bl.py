@@ -66,13 +66,26 @@ def terrain(E, arch, mats, boxes):
             continue
         us, inv = np.unique(f, return_inverse=True)
         esc = (mats.get(n) or {}).get("scale_m", 2.0)
-        o = _mesh(f"floor_{n}", V[us], inv.reshape(-1, 4), V[us][:, :2] / esc)
+        uv = V[us][:, :2] / esc
+        if (mats.get(n) or {}).get("camera_uv"):            # a photo texture: each vertex takes the pixel the camera sees it at
+            uv = _camera_uv(E, V[us])
+        o = _mesh(f"floor_{n}", V[us], inv.reshape(-1, 4), uv)
         for p in o.data.polygons:
             p.use_smooth = True
         arch(o, f"floor_{n}", n)
     for i, l in enumerate(E["exterior"]["slabs"]):
         c = [tuple(q) for q in l["outline"]]
         arch(pl.slab(c, l["z"] - .04, l["z"] + .035, "slab", .008), f"slab_{i}", "slab")
+
+
+def _camera_uv(E, P):
+    """World points -> UV of the reference photo (as geometry.project, with v going up)."""
+    R, t = np.array(E["frame"]["R"]), np.array(E["frame"]["t"])
+    c = (P - t) @ R
+    z = np.maximum(c[:, 2], 1e-3)
+    u = c[:, 0] / z * E["f"] / E["W"] + .5
+    v = c[:, 1] / z * E["f"] / E["H"] + .5
+    return np.clip(np.column_stack([u, 1 - v]), 0, 1)
 
 
 def _local(y):
@@ -180,9 +193,9 @@ def _module(h, label, arch, put, M, G, boxes):
         o.visible_shadow = False
 
 
-def _solid(name, V, F):
+def _solid(name, V, F, uv=None):
     """Like _mesh, with the normals facing out."""
-    o = _mesh(name, V, F)
+    o = _mesh(name, V, F, uv)
     bm = bmesh.new()
     bm.from_mesh(o.data)
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
@@ -197,7 +210,10 @@ def _sweep(name, rows):
     n, k = R.shape[:2]
     F = [(i * k + j, i * k + (j + 1) % k, (i + 1) * k + (j + 1) % k, (i + 1) * k + j) for i in range(n - 1) for j in range(k)]
     F += [tuple(range(k))[::-1], tuple((n - 1) * k + j for j in range(k))]
-    return _solid(name, R.reshape(-1, 3), F)
+    s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(R[:, 0], axis=0), axis=1))])           # along the path
+    c = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(R[0], axis=0), axis=1))])              # around the section
+    uv = np.stack(np.meshgrid(s, c, indexing="ij"), -1).reshape(-1, 2)
+    return _solid(name, R.reshape(-1, 3), F, uv)
 
 
 def _boxes(name, boxes):
@@ -251,16 +267,20 @@ def bridges(E, arch):
                 i = min(int(np.searchsorted(arc, L)), len(P) - 1)
                 posts.append((P[i] + s0 * IN[i], tan[i], (.03, .03), deck[i], deck[i] + R))
             arch(_boxes(f"{label}_posts", posts), f"{label}_posts_{side}", "bridge_rail")
-        V, F = [], []
-        for p in b["piers"]:
-            i = p["i"]
-            for s in (.25 * w, .75 * w):
-                v, f = _prism(P[i] + s * IN[i], .32, p["z0"], bottom[i] - .45)
+        V, F, caps = [], [], []
+        for p in b["piers"]:                         # columns measured in the photo, joined on top by a cap under the girder
+            C = p["columns"]
+            for c in C:
+                v, f = _prism(c["xy"], c["r"], c["z0"], p["cap_z0"] + .05)
                 F += [tuple(x + len(V) for x in q) for q in f]
                 V += v
+            a, z = np.array(C[0]["xy"]), np.array(C[-1]["xy"])
+            d = z - a
+            L = float(np.linalg.norm(d))
+            along = d / L if L > .3 else IN[p["i"]]
+            caps.append(((a + z) / 2, along, (L / 2 + C[0]["r"] + .3, .5), p["cap_z0"], p["cap_z1"] + .05))
         if V:
             arch(_solid(f"{label}_piers", V, F), f"{label}_piers", "bridge_pier")
-            caps = [((P[p["i"]] + w / 2 * IN[p["i"]]), IN[p["i"]], (w / 2 + .15, .35), bottom[p["i"]] - .5, bottom[p["i"]]) for p in b["piers"]]
             arch(_boxes(f"{label}_caps", caps), f"{label}_caps", "bridge_pier")
 
 

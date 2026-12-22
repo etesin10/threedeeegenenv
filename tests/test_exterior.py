@@ -141,3 +141,19 @@ def test_bridge_fit_ignores_outliers():
     y = .01 * t ** 2 + 3
     y[::9] += 15                                          # MoGe misses on a thin railing
     assert np.allclose(np.polyval(X._fit(t, y), t), .01 * t ** 2 + 3, atol=.05)
+
+
+def test_a_tree_standing_on_the_bridge_mask_is_behind_it():
+    s = np.zeros((100, 100), bool)
+    s[60:80] = True                                       # the bridge
+    m = np.zeros_like(s)
+    m[30:59, 40:50] = True                                # a crown that ends on the railing
+    assert X._behind(m, s, [40, 30, 50, 59])
+    assert not X._behind(m, s, [40, 10, 50, 30])          # ends on sky or ground: it is where it is
+
+
+def test_girder_bottom_ignores_what_hangs_below():
+    t = np.linspace(-30, 30, 80)
+    z = -.002 * t ** 2 + 2.0
+    z[5:20] -= 3.0                                        # a pier and its cap, joined to the girder in the mask
+    assert np.allclose(np.polyval(X._fit_upper(t, z), t), -.002 * t ** 2 + 2.0, atol=.1)

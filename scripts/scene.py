@@ -28,6 +28,7 @@ os.environ.setdefault("OPENBLAS_NUM_THREADS", "4")
 import numpy as np  # noqa: E402
 from langgraph.graph import END, START, StateGraph  # noqa: E402
 from PIL import Image  # noqa: E402
+from scipy import ndimage  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import analysis  # noqa: E402
@@ -51,7 +52,7 @@ PAUSES = ("blockout", "objects", "review")
 
 PROMPT_REVIEWER = """Image 1: the reference photo. Image 2: the render of the reconstructed 3D scene with the same camera.
 Scene objects (instance: kind): {listing}
-Compare and point out ONLY clear, fixable defects. Possible actions:
+{structure}Compare and point out ONLY clear, fixable defects. Possible actions:
  - "rotate": the object faces another way. Give "degrees" (counterclockwise seen from above).
  - "regenerate": the model looks nothing like the real object. Give an English "description" to generate it better.
  - "remove": that object does not exist in the photo.
@@ -533,9 +534,15 @@ def _exterior_materials(c: Ctx, e: dict, img) -> dict:
     M["interior_ed"] = {"color": [.75, .73, .70], "rough": .9, "emission": .25}
     M["roof"], M["back_bld"] = {"color": [.30, .28, .26], "rough": .8}, {"color": [.5, .5, .5], "rough": .8}
     M["water"] = {"color": col.get("water", [.34, .5, .52]), "rough": .3}
-    for b in x.get("bridges", []):
-        M["bridge_fascia"] = {"color": b["fascia_color"], "rough": .55}
-        M["bridge_deck"], M["bridge_pier"] = {"color": [.55, .53, .50], "rough": .85}, {"color": [.62, .62, .60], "rough": .9}
+    T = x["terrain"]
+    for n, rough in (("water", .25), ("gravel", .95), ("soil", .95)):   # ripples, loose stones, a river bank: no tile repeats them; the photo does
+        f = _ground_photo(img, T, n, e, d, c.tmp / "sky.png") if n in T["colors"] else None
+        if f:
+            M[n] = {"color": [1, 1, 1], "tex": {"base": str(f)}, "rough": rough, "camera_uv": True}
+    for b in x.get("bridges", []):                 # CC0 wood and concrete in the colors of the photo
+        M["bridge_fascia"] = c.bib.family("wood", b["fascia_color"], d)
+        M["bridge_pier"] = c.bib.family("concrete", b.get("pier_color", [.55, .55, .53]), d)
+        M["bridge_deck"] = {"color": [.55, .53, .50], "rough": .85}
         M["bridge_rail"] = {"color": [.62, .63, .65], "metal": 1.0, "rough": .35}
     for b in x.get("backdrops", []):              # far away: the photo itself, glowing like the view through a window
         t = geo.rectify(img, np.array(b["corners"]), e["frame"], e["f"], (1600, max(64, int(1600 * _ratio(b["corners"])))), geo.load_mask(b["mask"]))
@@ -573,6 +580,32 @@ def _exterior_materials(c: Ctx, e: dict, img) -> dict:
     e["arch_materials"] = M
     c.save(e)
     return {k: v.get("origin") or v.get("family") or "color" for k, v in M.items()}
+
+
+def _ground_photo(img, T: dict, n: str, e: dict, d: Path, sky_png: Path) -> Path | None:
+    """The photo, with what is not this ground (bridge, piers, plants, other grounds) filled with its nearest pixel: texture for UVs projected from the camera."""
+    X, Y, C = np.array(T["x"]), np.array(T["y"]), np.array(T["category"])
+    k = T["categories"].index(n)
+    gx, gy = np.meshgrid((X[:-1] + X[1:]) / 2, (Y[:-1] + Y[1:]) / 2, indexing="ij")
+    pts = np.column_stack([gx[C == k], gy[C == k], np.zeros((C == k).sum())])
+    if len(pts) < 20:
+        return None
+    H, W = img.shape[:2]
+    uv = geo.project(pts, e["frame"], e["f"], W, H)
+    ok = (uv[:, 2] > 0) & (uv[:, 0] >= 0) & (uv[:, 0] < W) & (uv[:, 1] >= 0) & (uv[:, 1] < H)
+    m = np.zeros((H, W), bool)
+    m[uv[ok, 1].astype(int), uv[ok, 0].astype(int)] = True
+    m = ndimage.binary_closing(ndimage.binary_dilation(m, iterations=6), iterations=10)
+    water = m & ~(np.asarray(Image.open(sky_png).convert("L")) > 127) if sky_png.exists() else m
+    for x in e["exterior"].get("bridges", []) + e["objects"]:    # what stands on the ground is not the ground
+        water &= ~geo.load_mask(x["mask"])
+    if water.sum() < 500:
+        return None
+    _, (iy, ix) = ndimage.distance_transform_edt(~water, return_indices=True)
+    d.mkdir(parents=True, exist_ok=True)
+    f = d / f"T_{n}_photo.png"
+    Image.fromarray(img[iy, ix]).save(f)
+    return f
 
 
 def _ratio(corners) -> float:
@@ -827,11 +860,26 @@ def assemble(c: Ctx) -> dict:
     return {"color_error": size, "mean_overlap": r["mean_overlap"]}
 
 
+def _structure_listing(e: dict) -> str:
+    """What the scene also has besides loose objects, so the reviewer does not report it as missing."""
+    x = e.get("exterior")
+    if not x:
+        return ""
+    T = x["terrain"]
+    have = sorted({T["categories"][k] for row in T["category"] for k in row if k >= 0})
+    parts = [f"terrain ({', '.join(have)})"] if have else []
+    parts += [f"{len(x['buildings'])} building(s)"] if x.get("buildings") else []
+    parts += [f"{len(x['bridges'])} bridge(s) with deck, girder, railing and piers"] if x.get("bridges") else []
+    far = sorted({b["kind"] for b in x.get("backdrops", [])})
+    parts += [f"far away {', '.join(far)} as flat photo cards"] if far else []
+    return f"Also built, not editable here: {'; '.join(parts)}.\n" if parts else ""
+
+
 def review(c: Ctx, review_round: int) -> dict:
     """The LLM compares render and photo. Without LLM, rules: silhouette overlap per object."""
     e, limit = c.scene, c.cfg["agent"]["max_review_rounds"]
     listing = ", ".join(f"{o['instance']}: {o['kind']}" for o in e["objects"])
-    r = c.brain.ask("reviewer", PROMPT_REVIEWER.format(listing=listing), [c.reference, c.tmp / "control.png"])
+    r = c.brain.ask("reviewer", PROMPT_REVIEWER.format(listing=listing, structure=_structure_listing(e)), [c.reference, c.tmp / "control.png"])
     sig, done_ = "export", []
     if r and review_round < limit:
         by = {o["instance"]: o for o in e["objects"]}

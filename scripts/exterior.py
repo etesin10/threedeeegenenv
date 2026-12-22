@@ -158,9 +158,11 @@ def build(P: np.ndarray, f: float, dets: list[dict], cfg: dict, img: np.ndarray,
     clutter = union(*[t for t, x in VOCABULARY.items() if x[2] in ("car", "plant", "rock", "post")])
     openings = [d for d in dets if d["obj"]["category"] == "opening"]
     buildings = [b for i, d in enumerate(eds[:6]) if (b := _building(d, v, openings, clutter, principal=i == 0, n=i))]
-    objs = _objects(dets, v, buildings)
+    objs, far_objs = _objects(dets, v, buildings, structure, union(*[t for t, c in FLOORS.items() if c in PHOTO_GROUND]))
     bridges = [b for i, d in enumerate(d for d in dets if d["obj"]["category"] == "bridge") if (b := _bridge(d, v, i))]
     backdrops = [b for i, d in enumerate(d for d in dets if d["obj"]["category"] == "far") if (b := _backdrop(d, v, i))]
+    far_d = float(np.median([b["depth"] for b in backdrops])) if backdrops else 2 * FAR_CARD
+    backdrops += [b for i, (d, y) in enumerate(far_objs) if (b := _backdrop(d, v, len(backdrops) + i, y if y > FAR_CARD else far_d))]
     sky_d = max((d for d in dets if d["obj"]["kind"] == "sky"), key=lambda d: d["area"], default=None)
     overcast = False
     if sky_d is not None:
@@ -365,9 +367,16 @@ def _segments(y, v, mm, openings):
 
 
 # ------------------------------------------------------------------ loose objects
-def _objects(dets, v: View, buildings) -> list[dict]:
-    """Places what is loose on the terrain (cars, plants, rocks, posts...) and shares out the models."""
-    objs = []
+FAR_CARD = 45.0      # m: from here on a loose object is a picture of itself (it covers a few pixels and is only seen from the camera)
+
+
+PHOTO_GROUND = ("gravel", "soil", "water")     # grounds textured with the photo itself (see scene._ground_photo)
+
+
+def _objects(dets, v: View, buildings, structure=None, photo_ground=None) -> tuple[list[dict], list[tuple[dict, float]]]:
+    """Places what is loose on the terrain (cars, plants, rocks, posts...) and shares out the models.
+    Far away ones are returned apart, with their distance, to become photo cards."""
+    objs, far = [], []
     walls_ = [y for b in buildings for y in b["volumes"] if b["principal"] and y["face"] == "front"]
     for d in dets:
         o = d["obj"]
@@ -376,10 +385,18 @@ def _objects(dets, v: View, buildings) -> list[dict]:
             continue
         m = geo.load_mask(d["mask"])
         q = v.Q[geo.erode(m, 2) & v.ok]
+        if structure is not None:                     # a tree seen through a railing: the railing points are not the tree
+            q_ = v.Q[geo.erode(m & ~structure, 2) & v.ok]
+            q = q_ if len(q_) >= max(12, .25 * len(q)) else q
         if len(q) < 12:
             continue
         x0, y0, x1, y1 = d["bbox"]
         yc = float(np.percentile(q[:, 1], 30))
+        if o["category"] == "rock" and photo_ground is not None and _small_stone(d["bbox"], yc, v, photo_ground):
+            continue                                  # the photo on the ground already shows it, at its real size
+        if o["category"] != "extra" and (yc > FAR_CARD or _behind(m, structure, d["bbox"])):
+            far.append((d, yc))
+            continue
         foot = v.to_floor([(x0 + x1) / 2], [y1 - .5])[0]
         if o["category"] != "car" and 0 < foot[1] and abs(foot[1] - yc) < .3 * yc + .4:
             yc = float(foot[1])                         # it is visible where it touches the ground: that pixel rules
@@ -397,7 +414,24 @@ def _objects(dets, v: View, buildings) -> list[dict]:
     for o in objs:
         n[o["asset"]] = n.get(o["asset"], 0) + 1
         o["instance"] = f"{o['asset']}_{n[o['asset']]}"
-    return objs
+    return objs, far
+
+
+def _small_stone(bbox, y, v: View, ground) -> bool:
+    """A stone under 70 cm lying on gravel or soil: one more pebble of the ground."""
+    x0, _, x1, y1 = (int(a) for a in bbox)
+    w = (x1 - x0) * y / v.f
+    ring = ground[min(y1 + 3, ground.shape[0] - 1), max(x0 - 5, 0):x1 + 5]
+    return bool(w < .7 and ring.size and ring.mean() > .5)
+
+
+def _behind(m, structure, bbox) -> bool:
+    """Standing behind the bridge: right under the mask there is the structure, not ground."""
+    if structure is None:
+        return False
+    x0, _, x1, y1 = (int(a) for a in bbox)
+    below = structure[min(y1 + 2, structure.shape[0] - 1), x0:x1]
+    return bool(below.size and below.mean() > .6)
 
 
 def _plant(base, o, v, m, q, yc, p, width, height, col):
@@ -417,8 +451,12 @@ def _plant(base, o, v, m, q, yc, p, width, height, col):
         w = min(width, height)
         return [{**base, "pos": [cx, yc + .12 * w, 0.0], "size": [w, w, height * (1.1 if b["top"] else 1)], "color": col,
                  "coverage": float(m.sum() / max(m.any(1).sum() * m.any(0).sum(), 1))}]
+    fill = float(m.sum() / max(m.any(1).sum() * m.any(0).sum(), 1))
+    if t in ("bush", "flowering_bush", "hedge") and fill < .7 and height >= 1.8:
+        t, base = "sapling", {**base, "kind": "sapling", "template": "tree"}       # a few thin stems with leaves: a young tree, not a ball
+        return [{**base, "pos": [float((p[0, 0] + p[1, 0]) / 2), yc, 0.0], "size": [width * .8, width * .8, height], "color": col, "coverage": fill}]
     if t == "bush" and _thin_sheet(v.img, m):        # long upright leaves (lavender without flower, agapanthus...)
-        t, base = "mata_fina", {**base, "kind": "mata_fina", "template": "clump"}
+        t, base = "thin_clump", {**base, "kind": "thin_clump", "template": "clump"}
     # elongated masses: several identical plants in a row, with depth
     depth_ = float(np.clip(np.percentile(q[:, 1], 92) - yc, .3 * min(width, height), 1.4 * width))
     side = float(np.clip(1.5 * height, .25, 1.6))
@@ -627,7 +665,7 @@ def _terrain(dets, v: View, buildings, structure=None, reach=0.0) -> dict:
     for i, n in enumerate(CATEGORIES):
         s = (cat_map == i) & (level_z < .3)
         if s.sum() > 150:
-            colors[n] = mt.mask_color(v.img, s, (25, 75))
+            colors[n] = _water_color(v.img, s) if n == "water" else mt.mask_color(v.img, s, (25, 75))
     return {"x": X.round(3).tolist(), "y": Y.round(3).tolist(), "category": C.astype(int).tolist(), "profile": v.profile.tolist(), "elevation": raise_.round(3).tolist(),
             "categories": CATEGORIES, "colors": colors, "limits": [float(X[0]), float(X[-1]), float(Y[0]), float(Y[-1])]}
 
@@ -643,6 +681,19 @@ def _fit(t, y, deg=2):
         c = np.polyfit(t[keep], y[keep], min(deg, max(0, keep.sum() - 2)))
         r = np.abs(np.polyval(c, t) - y)
         keep = r <= max(2.5 * np.median(r[keep]) * 1.48, .05)
+    return c
+
+
+def _fit_upper(t, z, deg=2):
+    """Like _fit, for the girder bottom: piers and caps only ever hang below it, so the points under the curve are dropped."""
+    keep = np.ones(len(t), bool)
+    for _ in range(4):
+        c = np.polyfit(t[keep], z[keep], min(deg, max(0, keep.sum() - 2)))
+        r = z - np.polyval(c, t)
+        new = r > -max(.25, .5 * np.median(np.abs(r[keep])))
+        if new.sum() < max(6, .3 * len(t)) or (new == keep).all():
+            break
+        keep = new
     return c
 
 
@@ -669,8 +720,8 @@ def _bridge(d, v: View, n: int) -> dict | None:
             continue
         p = ray_plane([u, u, u], [top, bottom, (top + bottom) / 2], v.c, 1, yc)
         band[top + (bottom - top) // 3:bottom + 1, u] = True
-        below = int(rows[-1]) - bottom
-        cols.append((u, float(p[2, 0]), yc, float(p[0, 2]), float(p[1, 2]), below if below > max(6, .3 * (bottom - top)) else 0, int(rows[-1])))
+        low = float(ray_plane([u], [int(rows[-1])], v.c, 1, yc)[0, 2])
+        cols.append((u, float(p[2, 0]), yc, float(p[0, 2]), float(p[1, 2]), low, int(rows[-1])))
     if len(cols) < 8:
         return None
     A = np.array(cols, float)
@@ -679,38 +730,80 @@ def _bridge(d, v: View, n: int) -> dict | None:
     _, _, vt = np.linalg.svd(xy - mid)
     e, nrm = vt[0], np.array([-vt[0][1], vt[0][0]])
     t, s = (xy - mid) @ e, (xy - mid) @ nrm
-    cs, ct, cb = _fit(t, s), _fit(t, A[:, 3]), _fit(t, A[:, 4])
+    cs, ct, cb, cu = _fit(t, s), _fit(t, A[:, 3]), _fit(t, A[:, 4]), _fit_upper(t, A[:, 4])
     lo, hi = np.percentile(t, [1, 99])
     N = int(np.clip((hi - lo) / 1.5, 12, 80))
     T = np.linspace(lo, hi, N)
     P = mid + T[:, None] * e + np.polyval(cs, T)[:, None] * nrm
     deck = np.polyval(ct, T) - RAIL_HEIGHT
-    bottom = np.clip(np.polyval(cb, T), deck - 3.0, deck - .4)
+    upper = np.clip(np.polyval(cu, T), deck - 3.0, deck - .4)          # the girder without what hangs from it
+    bottom = np.clip(np.polyval(cb, T), upper - 1.5, upper)               # deeper over the piers, but a pier is not girder
     tan = np.gradient(P, axis=0)
     inward = np.stack([-tan[:, 1], tan[:, 0]], 1) / np.maximum(np.linalg.norm(tan, axis=1), 1e-6)[:, None]
     cam = np.asarray(v.frame["t"])[:2]
     inward *= np.sign(((P - cam) * inward).sum(1, keepdims=True) + 1e-9)      # away from the camera
+    piers, pier_px = _piers(A, m, v, T, mid, e, upper, step)
+    for p_ in piers:
+        p_["cap_z1"] = round(min(p_["cap_z1"], float(bottom[p_["i"]])), 2)
+        p_["cap_z0"] = round(min(p_["cap_z0"], p_["cap_z1"] - .4), 2)
+    fascia = mt.mask_color(v.img, band & m & ~pier_px) if (band & m & ~pier_px).sum() > 100 else [.45, .2, .12]
+    pier_color = mt.mask_color(v.img, pier_px) if pier_px.sum() > 60 else [.55, .55, .53]
+    return {"id": f"bridge{n}", "mask": d["mask"], "axis": np.column_stack([P, deck, bottom]).round(3).tolist(), "inward": inward.round(4).tolist(),
+            "width": BRIDGE_WIDTH, "rail": RAIL_HEIGHT, "piers": piers, "fascia_color": fascia, "pier_color": pier_color}
+
+
+def _water_color(img, m) -> list[float]:
+    """Water mirrors the sky: its own color is in the most saturated pixels (glacial turquoise, green, brown)."""
+    p = img[geo.erode(m, 2)].astype(float) / 255
+    if len(p) < 50:
+        return mt.mask_color(img, m)
+    s = p.max(1) - p.min(1)
+    return np.median(p[s >= np.percentile(s, 85)], 0).tolist()
+
+
+def _piers(A, m, v: View, T, mid, e, bottom, step) -> tuple[list[dict], np.ndarray]:
+    """What hangs below the girder: runs of columns whose lowest pixel is well under the girder bottom.
+    In each run, the parts that reach lowest are the columns; the rest is the cap that joins them."""
+    t = (A[:, 1:3] - mid) @ e
+    under = A[:, 5] < np.interp(t, T, bottom) - .6
+    px = np.zeros_like(m)
     piers, run = [], []
-    for c_ in list(A) + [None]:                     # neighbouring columns that hang below the girder: one pier
-        if c_ is not None and c_[5] > 0 and (not run or c_[0] - run[-1][0] <= 3 * step):
-            run.append(c_)
+    for k in list(np.flatnonzero(under)) + [None]:
+        if k is not None and (not run or A[k, 0] - A[run[-1], 0] <= 3 * step):
+            run.append(k)
             continue
         if len(run) >= 2:
-            r = np.array(run)
-            i = int(np.abs(T - np.median((r[:, 1:3] - mid) @ e)).argmin())
-            z0 = float(ray_plane([np.median(r[:, 0])], [r[:, 6].max()], v.c, 1, float(np.median(r[:, 2])))[0, 2])
-            piers.append({"i": i, "z0": float(min(z0, v.z(P[i, 1]))) - .5})
-        run = [c_] if c_ is not None and c_[5] > 0 else []
-    fascia = mt.mask_color(v.img, band & m) if (band & m).sum() > 100 else [.45, .2, .12]
-    return {"id": f"bridge{n}", "mask": d["mask"], "axis": np.column_stack([P, deck, bottom]).round(3).tolist(), "inward": inward.round(4).tolist(),
-            "width": BRIDGE_WIDTH, "rail": RAIL_HEIGHT, "piers": piers, "fascia_color": fascia}
+            r = A[run]
+            g = float(np.interp(np.median(t[run]), T, bottom))
+            deep = r[:, 5] < r[:, 5].min() + .4 * (g - r[:, 5].min())
+            cols_ = []
+            for grp in np.split(np.arange(len(r)), np.flatnonzero(np.diff(deep.astype(int)) != 0) + 1):
+                if not deep[grp[0]]:
+                    continue
+                u0, u1, v1 = int(r[grp, 0].min()), int(r[grp, 0].max()) + step, int(r[grp, 6].max())
+                v0 = int(v1 - .5 * (v1 - r[grp, 6].min()) - 10)
+                sub = np.zeros_like(m)
+                sub[max(v0, 0):v1, u0:u1] = m[max(v0, 0):v1, u0:u1]
+                q = v.Q[sub & v.ok]
+                y = float(np.median(q[:, 1])) if len(q) > 20 else float(np.median(r[grp, 2]))
+                a, b = ray_plane([u0, u1], [(v0 + v1) / 2] * 2, v.c, 1, y)
+                z0 = float(min(ray_plane([(u0 + u1) / 2], [v1], v.c, 1, y)[0, 2], v.z(y))) - .5
+                cols_.append({"xy": ((a[:2] + b[:2]) / 2).round(3).tolist(), "r": round(float(max(np.linalg.norm(b - a) / 2, .15)), 3), "z0": round(z0, 2)})
+                px[max(v0, 0):v1, u0:u1] |= m[max(v0, 0):v1, u0:u1]
+            if cols_:
+                i = int(np.abs(T - np.median(t[run])).argmin())
+                cap_z = float(np.median(r[~deep, 5])) if (~deep).sum() >= 2 else g - 1.0
+                piers.append({"i": i, "columns": cols_, "cap_z0": round(min(cap_z, g - .4), 2), "cap_z1": round(g, 2)})
+        run = [k] if k is not None else []
+    return piers, px
 
 
-def _backdrop(d, v: View, n: int) -> dict | None:
+def _backdrop(d, v: View, n: int, depth: float | None = None) -> dict | None:
     """Mountain or forest far away: a vertical card at its distance with the photo on it (it only has to look right from the camera)."""
     m = geo.load_mask(d["mask"])
     q = v.Q[geo.erode(m, 2) & v.ok]
-    depth = float(np.clip(np.median(q[:, 1]) if len(q) > 50 else 800.0, 60, 1500))
+    if depth is None:
+        depth = float(np.clip(np.median(q[:, 1]) if len(q) > 50 else 800.0, 60, 1500))
     x0, y0, x1, y1 = d["bbox"]
     p = ray_plane([x0 - 2, x1 + 2, x1 + 2, x0 - 2], [y0 - 2, y0 - 2, y1 + 2, y1 + 2], v.c, 1, depth)    # top-left, top-right, bottom-right, bottom-left
     if not np.isfinite(p).all():
@@ -751,7 +844,7 @@ def object_materials(o: dict, img, bib, target) -> tuple[dict, dict]:
         s = f.max(1) - f.min(1)
         mats["flower"] = {"color": lighten(f[s >= np.percentile(s, 40)].mean(0), 1.4), "rough": .6}
         par["flower"] = float(np.clip(flower.mean() * 1.3, .1, .95))
-    if o["kind"] == "mata_fina":
+    if o["kind"] == "thin_clump":
         par.update(spikes=True, flower=0, leaves=5000)
     if o["kind"] == "lavender":
         par["spikes"] = True
@@ -763,6 +856,8 @@ def object_materials(o: dict, img, bib, target) -> tuple[dict, dict]:
         par["leaf"] = float(np.clip(.06 * o["size"][2] ** .5, .03, .09))
     if o["template"] == "tree":
         par["density"] = float(np.clip(1.6 * o.get("coverage", .5) - .45, .1, 1))
+    if o["kind"] == "sapling":                       # thin stems from the ground and few leaves
+        par["trunk"], par["density"] = .1, min(par["density"], .2)
     return mats, par
 
 
