@@ -570,10 +570,16 @@ def _exterior_materials(c: Ctx, e: dict, img) -> dict:
         M["bridge_haunch"] = {"color": b.get("haunch_color", [.30, .15, .08]), "metal": .5, "rough": .7}     # weathering steel
     if x.get("dem"):                                  # the far ground: tiles for a large scale, in the usual colors of each layer
         M["dem_water"] = {"color": [.13, .24, .24], "rough": .05, "transmission": .5}     # glacial green, not what the photo measured
-        M["dem_bed"] = {"color": [.22, .21, .17], "rough": .9, "scale_m": 40.0}                # the riverbed under it
-        # seen from hundreds of metres a tiled photo texture turns pale and repetitive: flat colors of the valley, rough
-        for n, col_ in (("gravel", [.36, .34, .30]), ("grass", [.16, .21, .09]), ("forest", [.07, .10, .05]), ("rock", [.30, .29, .27])):
-            M[f"dem_{n}"] = {"color": col_, "rough": .95, "scale_m": 40.0}
+        # CC0 Poly Haven textures per layer (never the photo's own crops: this is ground for kilometres), tinted to the
+        # usual colors of a Rockies valley, with a repeat large enough not to show from the bridge
+        own, c.bib.own = c.bib.own, {}
+        try:
+            for n, fam, col_, rep in (("gravel", "gravel", [.40, .38, .34], 4.0), ("grass", "lawn", [.25, .31, .15], 6.0),
+                                      ("forest", "soil", [.20, .18, .13], 5.0), ("rock", "rock", [.34, .33, .31], 10.0),
+                                      ("bed", "gravel", [.28, .26, .22], 4.0)):          # bed: the riverbed under the water
+                M[f"dem_{n}"] = {**c.bib.family(fam, col_, d), "scale_m": rep, "rough": .95}
+        finally:
+            c.bib.own = own
         M["bridge_rail"] = {"color": [.62, .63, .65], "metal": 1.0, "rough": .35}
     for b in x.get("backdrops", []):              # far away: the photo itself, glowing like the view through a window
         if "ridge" in b:                           # without photo pixels: rock or forest in the measured color
@@ -1014,8 +1020,11 @@ def layout_unreal(e: dict, root: Path) -> dict:
         t = root / "terrain"
         extra["landscape"] = {**dem["unreal"], "heightmap": "terrain/heightmap.png", "layer_maps": {n: f"terrain/layer_{n}.png" for n in dem["unreal"]["layers"]},
                               "verts": dem["verts"], "source": dem["source"]}
-        if (t / "foliage.json").exists() and (root / "objects/conifer/SM_conifer.glb").exists():
-            extra["foliage"] = {"file": "terrain/foliage.json", "glb": "objects/conifer/SM_conifer.glb", "asset": "SM_conifer"}
+        if (t / "foliage.json").exists():
+            sp = [n for n in read_json(t / "foliage.json").get("species", []) if (root / f"objects/conifer_{n}/SM_conifer_{n}.glb").exists()]
+            if sp:
+                extra["foliage"] = {"file": "terrain/foliage.json",
+                                    "meshes": [{"asset": f"SM_conifer_{n}", "glb": f"objects/conifer_{n}/SM_conifer_{n}.glb"} for n in sp]}
     return {"units": "cm", "axes": "Unreal: X=x, Y=-y, Z=z (left-handed); yaw in degrees", "name": e["name"],
             "room": {k: round(v * 100 * (-1 if k[0] == "y" else 1), 1) for k, v in e["limits"].items()} | {"ceiling": e["ceiling"] * 100},
             "objects": room + [{"name": o["instance"], "asset": f"SM_{o['asset']}", "kind": o["kind"], "fbx": rel(o.get("fbx")), "glb": rel(o.get("glb")),

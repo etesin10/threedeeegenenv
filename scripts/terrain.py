@@ -158,10 +158,7 @@ def embank(meta: dict, out: Path, ends, log=print) -> None:
         np.save(f, T)
         fj = out / "foliage.json"
         if fj.exists():
-            from common import read_json
-            J = read_json(fj)
-            J["instances"] = [[round(x * 100, 1), round(-y * 100, 1), round(z * 100, 1), round(r, 1), round(s, 3)] for x, y, z, r, s in T.tolist()]
-            save_json(fj, J)
+            save_json(fj, foliage_json(T))
 
 
 def _to_scene(fr: dict, lat0: float, lon0: float):
@@ -256,9 +253,7 @@ def build(scene: dict, loc: dict, out: Path, log=print, dem: Dem | None = None) 
     keep_clear = [to_scene(*p) for p in loc.get("bridge_ends", [])]
     trees = forest(xs, ys, Z, w, slope, keep_clear, int(loc.get("max_trees", 200000)), float(loc.get("tree_spacing_m", 7.0)))
     np.save(out / "forest.npy", trees)
-    save_json(out / "foliage.json", {"source": "Escenas3D: conifers where the forest layer is, on slopes under 40 degrees",
-                                     "columns": ["x_cm", "y_cm", "z_cm", "yaw_deg", "scale"], "tree_height_m_at_scale_1": TREE_H,
-                                     "instances": [[round(x * 100, 1), round(-y * 100, 1), round(z * 100, 1), round(r, 1), round(s, 3)] for x, y, z, r, s in trees.tolist()]})
+    save_json(out / "foliage.json", foliage_json(trees))
     meta["forest"] = {"file": str(out / "forest.npy"), "count": len(trees)}
     meta["ground_file"] = str(out / "ground.npz")
     meta["sources"] = credits
@@ -294,7 +289,15 @@ def layers(Z: np.ndarray, slope: np.ndarray, site: float) -> np.ndarray:
     return w / np.maximum(w.sum(-1, keepdims=True), 1e-6)
 
 
-TREE_H = 20.0                                         # metres of the reference conifer (scale 1)
+SPECIES = ("spruce", "fir", "pine")                    # the order of the variant column; the meshes are SM_conifer_<species>
+
+
+def foliage_json(T) -> dict:
+    """Trees for Unreal: cm, Y flipped, and which species each is."""
+    return {"source": "Escenas3D: conifers where the forest layer is, on slopes under 40 degrees",
+            "columns": ["x_cm", "y_cm", "z_cm", "yaw_deg", "scale", "species"], "species": list(SPECIES),
+            "instances": [[round(x * 100, 1), round(-y * 100, 1), round(z * 100, 1), round(r, 1), round(s, 3), int(v)]
+                          for x, y, z, r, s, v in np.asarray(T).tolist()]}
 
 
 def forest(xs, ys, Z, w, slope, keep_clear, limit: int, spacing: float) -> np.ndarray:
@@ -321,7 +324,13 @@ def forest(xs, ys, Z, w, slope, keep_clear, limit: int, spacing: float) -> np.nd
         k = np.argsort(np.hypot(X, Y))[:limit]
         X, Y, r, c = X[k], Y[k], r[k], c[k]
     z = ndimage.map_coordinates(Z, [r, c], order=1) - .3
-    return np.column_stack([X, Y, z, rng.uniform(0, 360, len(X)), rng.uniform(.6, 1.35, len(X))]).astype(np.float32)
+    # species: lodgepole pine on the low, gentle valley floor, subalpine fir up high, Engelmann spruce in between and along water
+    s_ = ndimage.map_coordinates(slope, [r, c], order=1)
+    u = rng.random(len(X))
+    p_pine = np.clip(.55 - z / 300 - s_ / 60, .05, .6)
+    p_fir = np.clip((z - 250) / 500, .05, .7)
+    var = np.where(u < p_pine, 2, np.where(u < p_pine + p_fir, 1, 0))
+    return np.column_stack([X, Y, z, rng.uniform(0, 360, len(X)), rng.uniform(.6, 1.25, len(X)), var]).astype(np.float32)
 
 
 def rasterize(rings, to_scene, xs, ys) -> np.ndarray:

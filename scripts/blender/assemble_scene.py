@@ -394,10 +394,12 @@ else:
     bpy.ops.render.render(write_still=True)
     S.camera = cam
     util.export([o for o in S.objects if o.type == "MESH" and not o.name.startswith(("forest", "conifer"))], DST / "scene.glb", DST / "scene.fbx")
-    if "conifer_ref" in bpy.data.objects:            # the tree of the foliage, for Unreal
-        bpy.data.objects["conifer_ref"].hide_viewport = False
-        (DST / "objects" / "conifer").mkdir(parents=True, exist_ok=True)
-        util.export([bpy.data.objects["conifer_ref"]], DST / "objects/conifer/SM_conifer.glb", DST / "objects/conifer/SM_conifer.fbx")
+    if "conifer_variants" in bpy.data.collections:   # the trees of the foliage, one asset per species, for Unreal
+        bpy.data.collections["conifer_variants"].hide_viewport = False
+        for o in bpy.data.collections["conifer_variants"].objects:
+            o.hide_viewport = False
+            (DST / "objects" / o.name).mkdir(parents=True, exist_ok=True)
+            util.export([o], DST / f"objects/{o.name}/SM_{o.name}.glb", DST / f"objects/{o.name}/SM_{o.name}.fbx")
     # the room as a single asset with origin at (0,0,0), to place it in Unreal together with the objects
     copies = []
     wat = [o for o in C_ARCH.objects if o.name.startswith("SM_arq_water_surface")]

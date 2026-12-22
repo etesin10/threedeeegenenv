@@ -7,8 +7,10 @@ The objects go in the Outliner folder "Scenes/<name>"; running it again replaces
 Scenes of a real place (location.json) also bring kilometres of ground and a forest:
 - the ground as a static mesh (SM_terrain), placed only if the level has no Landscape yet. For a Landscape, create it
   by hand first (Landscape mode > Import from File > terrain/heightmap.png, with the location and scale this script
-  prints, and the layers terrain/layer_*.png) and run the script again: then SM_terrain is left out;
-- the forest as instances of SM_conifer (terrain/foliage.json), in one actor with a component per square kilometre.
+  prints, and the layers terrain/layer_*.png), name it Landscape_<scene> and run the script again: then SM_terrain
+  is left out;
+- the forest as instances of SM_conifer_<species> (terrain/foliage.json), in one actor with a component per species
+  and square kilometre, and automatic LODs for each species.
 """
 import json
 import os
@@ -46,7 +48,9 @@ def rot(r):
 for a in actors.get_all_level_actors():
     if str(a.get_folder_path()) == FOLDER:
         actors.destroy_actor(a)
-landscape = any(isinstance(a, unreal.LandscapeProxy) for a in actors.get_all_level_actors())
+# only a Landscape made for this scene replaces SM_terrain (an open-world level comes with a Landscape of its own)
+landscape = any(isinstance(a, unreal.LandscapeProxy) and (a.get_actor_label().startswith(f"Landscape_{L['name']}") or str(a.get_folder_path()) == FOLDER)
+                for a in actors.get_all_level_actors())
 
 meshes = {}
 with unreal.ScopedSlowTask(len(L["objects"]), "Escenas3D") as bar:
@@ -81,10 +85,19 @@ if L.get("exterior"):
 
 
 def forest(F):
-    """The trees of foliage.json as hierarchical instances, one component per km square (they cull and stream better)."""
-    mesh = import_(F["glb"], F["asset"])
-    if not mesh:
-        return
+    """The trees of foliage.json as hierarchical instances, one component per species and km square (they cull and
+    stream better). Each species gets automatic LODs (100 %, 35 %, 12 % of the triangles)."""
+    meshes = []
+    sub = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem)
+    for m in F["meshes"]:
+        mesh = import_(m["glb"], m["asset"])
+        if mesh:
+            Opts = getattr(unreal, "StaticMeshReductionOptions", None) or unreal.EditorScriptingMeshReductionOptions   # renamed in 5.x
+            Sett = getattr(unreal, "StaticMeshReductionSettings", None) or unreal.EditorScriptingMeshReductionSettings
+            o = Opts()
+            o.reduction_settings = [Sett(1.0, 1.0), Sett(.35, .25), Sett(.12, .08)]
+            sub.set_lods(mesh, o)
+        meshes.append(mesh)
     with open(os.path.join(ROOT, F["file"]), encoding="utf-8") as fh:
         I = json.load(fh)["instances"]
     ac = actors.spawn_actor_from_class(unreal.Actor, unreal.Vector(0, 0, 0))
@@ -93,17 +106,21 @@ def forest(F):
     sds = unreal.get_engine_subsystem(unreal.SubobjectDataSubsystem)
     root = sds.k2_gather_subobject_data_for_instance(ac)[0]
     cells = {}
-    for x, y, z, yaw, s in I:
-        cells.setdefault((int(x // 100000), int(y // 100000)), []).append(
-            unreal.Transform(unreal.Vector(x, y, z), unreal.Rotator(roll=0, pitch=0, yaw=-yaw), unreal.Vector(s, s, s)))
+    for x, y, z, yaw, s, *v in I:
+        k = int(v[0]) if v else 0
+        if k < len(meshes) and meshes[k]:
+            cells.setdefault((k, int(x // 100000), int(y // 100000)), []).append(
+                unreal.Transform(unreal.Vector(x, y, z), unreal.Rotator(roll=0, pitch=0, yaw=-yaw), unreal.Vector(s, s, s)))
     for k, T in cells.items():
         h, _ = sds.add_new_subobject(unreal.AddNewSubobjectParams(parent_handle=root, new_class=unreal.HierarchicalInstancedStaticMeshComponent))
-        sds.rename_subobject(h, unreal.Text(f"trees_{k[0]}_{k[1]}"))
-        comp = unreal.SubobjectDataBlueprintFunctionLibrary.get_object(unreal.SubobjectDataBlueprintFunctionLibrary.get_data(h))
-        comp.set_static_mesh(mesh)
+        sds.rename_subobject(h, unreal.Text(f"trees_{k[0]}_{k[1]}_{k[2]}"))
+        lib = unreal.SubobjectDataBlueprintFunctionLibrary
+        data = lib.get_data(h)
+        comp = lib.get_associated_object(data) if hasattr(lib, "get_associated_object") else lib.get_object(data)
+        comp.set_static_mesh(meshes[k[0]])
         comp.set_editor_property("mobility", unreal.ComponentMobility.STATIC)
         comp.add_instances(T, False, True)
-    unreal.log(f"Escenas3D: {len(I)} trees in {len(cells)} components")
+    unreal.log(f"Escenas3D: {len(I)} trees, {len(meshes)} species, in {len(cells)} components")
 
 
 if L.get("foliage"):
@@ -112,7 +129,7 @@ if L.get("landscape") and not landscape:
     g = L["landscape"]
     unreal.log_warning("Escenas3D: the ground is placed as SM_terrain. For a Landscape: Landscape mode > Import from File > "
                        f"{os.path.join(ROOT, g['heightmap'])}; Location {g['location_cm']}, Scale {g['scale']}, "
-                       f"{g['verts']} x {g['verts']} vertices; layers {', '.join(g['layers'])} from terrain/layer_*.png. Then run this script again.")
+                       f"{g['verts']} x {g['verts']} vertices; layers {', '.join(g['layers'])} from terrain/layer_*.png. Name it Landscape_{L['name']} and run this script again.")
 c = L["camera"]
 cam = actors.spawn_actor_from_class(unreal.CameraActor, unreal.Vector(*c["position"]), rot(c["rotation"]))
 cam.camera_component.set_field_of_view(c["fov_horizontal"])

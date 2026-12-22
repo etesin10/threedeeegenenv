@@ -308,48 +308,80 @@ def terrain_dem(E, arch, mats, boxes):
         arch(o, f"terrain_{n}", m)
 
 
-def _conifer(name, H=20.0):
-    """A low-poly conifer, base at the origin, H tall: trunk and four stacked cones, in two materials."""
+CONIFERS = {                                         # species of the Rockies: height (m), crown start, crown radius / H, whorls, color
+    "spruce": (24.0, .10, .20, 11, (.040, .075, .050)),        # Engelmann spruce: tall narrow cone to the ground
+    "fir": (18.0, .06, .24, 9, (.045, .090, .045)),            # subalpine fir: dense spire
+    "pine": (22.0, .50, .14, 6, (.075, .100, .040)),           # lodgepole pine: bare trunk, short crown
+}
+
+
+def _conifer(name, kind):
+    """A conifer for a game, base at the origin: trunk and drooping whorls of jagged branches (a star outline, not a
+    smooth cone), about 600 triangles. Unreal makes the lower LODs on import."""
     import bmesh
+    H, c0, rr, n, _ = CONIFERS[kind]
+    rng = np.random.default_rng(len(kind))
     me = bpy.data.meshes.new(name)
     bm = bmesh.new()
-    bmesh.ops.create_cone(bm, cap_ends=True, segments=6, radius1=.35, radius2=.2, depth=H * .3,
-                          matrix=Matrix.Translation((0, 0, H * .15)))
+    bmesh.ops.create_cone(bm, cap_ends=True, segments=7, radius1=H * .018, radius2=H * .006, depth=H * .96,
+                          matrix=Matrix.Translation((0, 0, H * .48)))
     for f in bm.faces:
         f.material_index = 1
-    for k in range(4):
-        z0 = H * (.18 + k * .19)
-        r = H * (.21 - k * .045)
-        bmesh.ops.create_cone(bm, cap_ends=True, segments=8, radius1=r, radius2=0, depth=H * .36,
-                              matrix=Matrix.Translation((0, 0, z0 + H * .18)))
+    for k in range(n):                               # from the bottom whorl up: wider, lower, more drooping below
+        f = k / max(n - 1, 1)
+        z_top = H * (c0 + (1 - c0) * (f + 1 / n) * .98)
+        R = H * rr * (1 - f) ** .9 + H * .02
+        drop = R * (.75 - .25 * f)
+        m = 10 if R > 1.5 else 7
+        a0 = rng.uniform(0, 6.283)
+        top = bm.verts.new((0, 0, z_top))
+        ring, inner = [], []
+        for i in range(m * 2):
+            a = a0 + i * math.pi / m
+            r = R * (1.0 if i % 2 == 0 else .62) * rng.uniform(.85, 1.1)     # branch tips and gaps between them
+            ring.append(bm.verts.new((r * math.cos(a), r * math.sin(a), z_top - drop * (1.0 if i % 2 == 0 else .8) + rng.uniform(-.1, .1) * R)))
+            inner.append(bm.verts.new((r * .35 * math.cos(a), r * .35 * math.sin(a), z_top - drop * .55)))
+        for i in range(m * 2):
+            j = (i + 1) % (m * 2)
+            bm.faces.new((top, ring[i], ring[j]))
+            bm.faces.new((ring[j], ring[i], inner[i], inner[j]))
+    bm.normal_update()
     bm.to_mesh(me)
     bm.free()
-    o = bpy.data.objects.new(name, me)
-    return o
+    for p in me.polygons:
+        p.use_smooth = True
+    return bpy.data.objects.new(name, me)
 
 
 def forest(E, mats, col):
     """The trees of the elevation model's forest layer, as instances (geometry nodes): cheap to render by the hundred thousand.
-    Unreal gets the same instances as foliage (terrain/foliage.json)."""
+    Three species picked per tree (column 5 of forest.npy). Unreal gets the same instances as foliage (terrain/foliage.json)."""
     f = ((E["exterior"].get("dem") or {}).get("forest") or {}).get("file")
     if not f or not Path(f).exists():
         return None
     T = np.load(f)
-    tree = _conifer("conifer_ref", float((E["exterior"]["dem"].get("tree_height_m") or 20.0)))
-    for n, c in (("conifer_leaves", (.05, .09, .05)), ("conifer_bark", (.12, .08, .05))):
-        m = bpy.data.materials.get(n) or bpy.data.materials.new(n)
+    bark = bpy.data.materials.get("conifer_bark") or bpy.data.materials.new("conifer_bark")
+    bark.use_nodes = True
+    bark.node_tree.nodes.get("Principled BSDF").inputs["Base Color"].default_value = (.12, .08, .05, 1)
+    variants = bpy.data.collections.new("conifer_variants")
+    col.children.link(variants)
+    for kind, (*_, c) in CONIFERS.items():
+        tree = _conifer(f"conifer_{kind}", kind)
+        m = bpy.data.materials.new(f"conifer_leaves_{kind}")
         m.use_nodes = True
         bs = m.node_tree.nodes.get("Principled BSDF")
         bs.inputs["Base Color"].default_value = (*c, 1)
-        bs.inputs["Roughness"].default_value = .9
+        bs.inputs["Roughness"].default_value = .85
         tree.data.materials.append(m)
-    col.objects.link(tree)
-    tree.hide_render = tree.hide_viewport = True
+        tree.data.materials.append(bark)
+        variants.objects.link(tree)
+    variants.hide_render = True
     me = bpy.data.meshes.new("forest_points")
     me.from_pydata([tuple(map(float, p)) for p in T[:, :3]], [], [])
-    for k, n in ((3, "yaw"), (4, "size")):
+    var = T[:, 5] if T.shape[1] > 5 else np.arange(len(T)) % len(CONIFERS)
+    for n, v in (("yaw", np.radians(T[:, 3])), ("size", T[:, 4]), ("variant", var)):
         a = me.attributes.new(n, "FLOAT", "POINT")
-        a.data.foreach_set("value", (np.radians(T[:, 3]) if n == "yaw" else T[:, 4]).astype(np.float32))
+        a.data.foreach_set("value", v.astype(np.float32))
     o = bpy.data.objects.new("forest", me)
     col.objects.link(o)
     ng = bpy.data.node_groups.new("forest_instances", "GeometryNodeTree")
@@ -357,18 +389,25 @@ def forest(E, mats, col):
     ng.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
     N, L = ng.nodes, ng.links
     gi, go = N.new("NodeGroupInput"), N.new("NodeGroupOutput")
-    inst, info = N.new("GeometryNodeInstanceOnPoints"), N.new("GeometryNodeObjectInfo")
-    yaw, size = N.new("GeometryNodeInputNamedAttribute"), N.new("GeometryNodeInputNamedAttribute")
-    yaw.data_type = size.data_type = "FLOAT"
-    yaw.inputs["Name"].default_value, size.inputs["Name"].default_value = "yaw", "size"
+    inst, info = N.new("GeometryNodeInstanceOnPoints"), N.new("GeometryNodeCollectionInfo")
+    info.inputs["Collection"].default_value = variants
+    info.inputs["Separate Children"].default_value = True
+    info.inputs["Reset Children"].default_value = True
+    inst.inputs["Pick Instance"].default_value = True
+    attrs = {}
+    for n in ("yaw", "size", "variant"):
+        a = N.new("GeometryNodeInputNamedAttribute")
+        a.data_type = "FLOAT"
+        a.inputs["Name"].default_value = n
+        attrs[n] = a
     rot, e2r = N.new("ShaderNodeCombineXYZ"), N.new("FunctionNodeEulerToRotation")
-    info.inputs["Object"].default_value = tree
     L.new(gi.outputs[0], inst.inputs["Points"])
-    L.new(info.outputs["Geometry"], inst.inputs["Instance"])
-    L.new(yaw.outputs["Attribute"], rot.inputs["Z"])
+    L.new(info.outputs[0], inst.inputs["Instance"])
+    L.new(attrs["variant"].outputs["Attribute"], inst.inputs["Instance Index"])
+    L.new(attrs["yaw"].outputs["Attribute"], rot.inputs["Z"])
     L.new(rot.outputs[0], e2r.inputs[0])
     L.new(e2r.outputs[0], inst.inputs["Rotation"])
-    L.new(size.outputs["Attribute"], inst.inputs["Scale"])
+    L.new(attrs["size"].outputs["Attribute"], inst.inputs["Scale"])
     L.new(inst.outputs[0], go.inputs[0])
     mod = o.modifiers.new("forest", "NODES")
     mod.node_group = ng
