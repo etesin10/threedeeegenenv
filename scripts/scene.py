@@ -168,7 +168,8 @@ def analyze(c: Ctx) -> dict:
 
 KNOWN = ("tree", "pine", "fir", "spruce", "bush", "shrub", "plant", "flower", "grass", "lawn", "lavender", "hedge", "car", "suv", "truck", "pickup", "vehicle", "van",
             "sedan", "building", "house", "roof", "window", "door", "facade", "wall", "siding", "cladding", "sky", "cloud", "road", "street", "asphalt", "parking", "sidewalk", "curb",
-            "path", "walkway", "paver", "stone", "rock", "boulder", "soil", "mulch", "dirt", "ground", "gravel", "sign", "person", "people", "balcony", "hose", "marking", "line", "post")
+            "path", "walkway", "paver", "stone", "rock", "boulder", "soil", "mulch", "dirt", "ground", "gravel", "sign", "person", "people", "balcony", "hose", "marking", "line", "post",
+            "bridge", "deck", "railing", "rail", "fascia", "pier", "girder", "river", "water", "lake", "stream", "mountain", "peak", "hill", "forest")
 
 
 def _place(c: Ctx, r: dict) -> None:
@@ -531,6 +532,17 @@ def _exterior_materials(c: Ctx, e: dict, img) -> dict:
     M["glass"] = {"color": [.80, .86, .90], "rough": .03, "transmission": 1.0, "ior": 1.6}   # by day mostly the reflection is seen
     M["interior_ed"] = {"color": [.75, .73, .70], "rough": .9, "emission": .25}
     M["roof"], M["back_bld"] = {"color": [.30, .28, .26], "rough": .8}, {"color": [.5, .5, .5], "rough": .8}
+    M["water"] = {"color": col.get("water", [.34, .5, .52]), "rough": .3}
+    for b in x.get("bridges", []):
+        M["bridge_fascia"] = {"color": b["fascia_color"], "rough": .55}
+        M["bridge_deck"], M["bridge_pier"] = {"color": [.55, .53, .50], "rough": .85}, {"color": [.62, .62, .60], "rough": .9}
+        M["bridge_rail"] = {"color": [.62, .63, .65], "metal": 1.0, "rough": .35}
+    for b in x.get("backdrops", []):              # far away: the photo itself, glowing like the view through a window
+        t = geo.rectify(img, np.array(b["corners"]), e["frame"], e["f"], (1600, max(64, int(1600 * _ratio(b["corners"])))), geo.load_mask(b["mask"]))
+        d.mkdir(parents=True, exist_ok=True)
+        f = d / f"T_{b['id']}.png"
+        Image.fromarray(t).save(f)
+        M[f"exterior_{b['id']}"] = {"color": [1, 1, 1], "tex": {"base": str(f)}, "emission": 1.0, "rough": 1, "alpha": True}
     if x["slabs"]:
         M["slab"] = c.bib.family("rock", np.median([l["color"] for l in x["slabs"]], 0).tolist(), d)
     hs = [h for b in x["buildings"] for h in b["openings"]]
@@ -553,7 +565,7 @@ def _exterior_materials(c: Ctx, e: dict, img) -> dict:
                 continue
             for i, s in enumerate(y.get("segments", [])):
                 M[f"facade_{k}_{i}"] = _cladding(c, img, m, e, y, s, d, f"facade_{k}_{i}")
-    route = c.bib.sky()
+    route = (c.bib.sky("kloofendal_overcast_puresky") if x.get("overcast") else None) or c.bib.sky()     # grey photo, grey sky
     if route:
         shutil.copy2(route, c.output / "sky.hdr")
         x["hdri"] = {"route": route}
@@ -561,6 +573,12 @@ def _exterior_materials(c: Ctx, e: dict, img) -> dict:
     e["arch_materials"] = M
     c.save(e)
     return {k: v.get("origin") or v.get("family") or "color" for k, v in M.items()}
+
+
+def _ratio(corners) -> float:
+    """Height / width of a rectangle given by its corners (top-left, top-right, bottom-right, bottom-left)."""
+    a, b, _, d = np.asarray(corners, float)
+    return float(np.clip(np.linalg.norm(d - a) / max(np.linalg.norm(b - a), 1e-6), .05, 4))
 
 
 def _facade_photo(img, m, e, y, rect, side_px=1024) -> np.ndarray:

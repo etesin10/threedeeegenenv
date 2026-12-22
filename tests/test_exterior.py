@@ -134,3 +134,10 @@ def test_redo_does_not_generate_one_car_per_color():
     e = {"objects": [{"asset": "car_suv_red", "asset_base": "car_suv"}, {"asset": "car_suv_gray", "asset_base": "car_suv"}, {"asset": "rock_a"}]}
     assert scene._unpainted(e, {"car_suv_red"}) >= {"car_suv"}
     assert [o["asset"] for o in e["objects"]] == ["car_suv", "car_suv", "rock_a"]
+
+
+def test_bridge_fit_ignores_outliers():
+    t = np.linspace(-20, 20, 60)
+    y = .01 * t ** 2 + 3
+    y[::9] += 15                                          # MoGe misses on a thin railing
+    assert np.allclose(np.polyval(X._fit(t, y), t), .01 * t ** 2 + 3, atol=.05)

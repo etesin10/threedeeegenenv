@@ -30,9 +30,13 @@ VOCABULARY = {
     "hedge": ("hedge", 8, "plant", "bush", [200, 90, 90], -.05),
     "rock": ("boulder", 40, "rock", "rock", [70, 50, 45], 0), "slab": ("paving stone", 40, "slab", None, None, 0),
     "signal": ("sign post", 6, "post", "signal", [35, 5, 180], 0),
+    "water": ("water", 3, "zone", None, None, 0),
+    "bridge": ("bridge", 2, "bridge", None, None, .3),
+    "mountain": ("mountain", 3, "far", None, None, .3), "forest": ("forest", 3, "far", None, None, 0),
 }
-FLOORS = {"street": "asphalt", "asphalt": "asphalt", "lawn": "lawn", "soil": "soil", "sidewalk": "sidewalk", "curb": "sidewalk", "trail": "soil", "gravel": "gravel"}
-CATEGORIES = ["asphalt", "lawn", "soil", "sidewalk", "gravel"]                     # order of the terrain map indices
+FLOORS = {"street": "asphalt", "asphalt": "asphalt", "lawn": "lawn", "soil": "soil", "sidewalk": "sidewalk", "curb": "sidewalk", "trail": "soil", "gravel": "gravel",
+          "water": "water"}
+CATEGORIES = ["asphalt", "lawn", "soil", "sidewalk", "gravel", "water"]                     # order of the terrain map indices
 WORDS_EXT = re.compile(r"\b(exterior|jardin|jardín|calle|edificio|fachada|parque|bosque|aparcamiento|carretera|plaza|playa|"
                           r"outdoor|street|building|facade|park|forest|parking|road|courtyard)\b", re.I)
 PAINTS = {"white": [.80, .80, .79], "silver": [.56, .57, .58], "gray": [.28, .29, .31], "black": [.05, .05, .055], "red": [.55, .05, .06],
@@ -56,8 +60,9 @@ def is_exterior(dets_sky: list[dict], H: int, W: int) -> bool:
 
 
 # ------------------------------------------------------------------ sharing out detections
-MINIMUM = {"zone": .45, "building": .45, "opening": .5, "car": .5, "plant": .5, "rock": .5, "slab": .5, "post": .6, "extra": .6}
-GROUP = {"car": 0, "plant": 1, "rock": 2, "slab": 3, "opening": 4, "building": 5, "post": 6, "extra": 7}
+MINIMUM = {"zone": .45, "building": .45, "opening": .5, "car": .5, "plant": .5, "rock": .5, "slab": .5, "post": .6, "extra": .6,
+           "bridge": .45, "far": .45}
+GROUP = {"car": 0, "plant": 1, "rock": 2, "slab": 3, "opening": 4, "building": 5, "post": 6, "extra": 7, "bridge": 8, "far": 9}
 
 
 def assign(dets: list[dict], objs: list[dict]) -> list[dict]:
@@ -142,7 +147,8 @@ def build(P: np.ndarray, f: float, dets: list[dict], cfg: dict, img: np.ndarray,
                 u |= geo.load_mask(d["mask"])
         return u
     eds = sorted((d for d in dets if d["obj"]["category"] == "building"), key=lambda d: -d["area"])
-    floor = union(*FLOORS)
+    structure = union(*[t for t, x in VOCABULARY.items() if x[2] in ("bridge", "far")])   # a bridge deck often answers to "road"
+    floor = union(*FLOORS) & ~structure
     ed = geo.load_mask(eds[0]["mask"]) if eds else None
     frame = geo.room_frame(P, floor, ed)
     v = View(P, f, frame, img)
@@ -153,12 +159,22 @@ def build(P: np.ndarray, f: float, dets: list[dict], cfg: dict, img: np.ndarray,
     openings = [d for d in dets if d["obj"]["category"] == "opening"]
     buildings = [b for i, d in enumerate(eds[:6]) if (b := _building(d, v, openings, clutter, principal=i == 0, n=i))]
     objs = _objects(dets, v, buildings)
+    bridges = [b for i, d in enumerate(d for d in dets if d["obj"]["category"] == "bridge") if (b := _bridge(d, v, i))]
+    backdrops = [b for i, d in enumerate(d for d in dets if d["obj"]["category"] == "far") if (b := _backdrop(d, v, i))]
+    sky_d = max((d for d in dets if d["obj"]["kind"] == "sky"), key=lambda d: d["area"], default=None)
+    overcast = False
+    if sky_d is not None:
+        s = img[geo.load_mask(sky_d["mask"])].astype(float) / 255
+        overcast = bool(len(s) > 500 and (s.max(1) - s.min(1)).mean() < .07 and s.mean() > .5)   # grey and bright: soft light, no sun
+    if bridges or backdrops:
+        log(f"  {len(bridges)} bridge(s), {len(backdrops)} far backdrop(s)")
     e = {"W": W, "H": H, "f": f, "frame": {"R": frame["R"].tolist(), "t": frame["t"].tolist()}, "walls": {}, "windows": [],
          "floor_quality": float(frame["floor_quality"]), "ceiling": 0.0, "objects": objs}
-    terr = _terrain(dets, v, buildings)
+    terr = _terrain(dets, v, buildings, structure, max([b["depth"] for b in backdrops if b["depth"] < 400] + [0.0]))
     L = terr["limits"]
     e["limits"] = {"x0": L[0], "x1": L[1], "y0": L[2], "y1": L[3]}
-    e["exterior"] = {"terrain": terr, "buildings": buildings, "slabs": _slabs(dets, v)}
+    e["exterior"] = {"terrain": terr, "buildings": buildings, "slabs": _slabs(dets, v), "bridges": bridges, "backdrops": backdrops,
+                     "overcast": overcast}
     e["center"] = [float(np.median([o["pos"][0] for o in objs] or [0])), min(cap * .5, 14.0), 1.5]
     return e
 
@@ -562,13 +578,17 @@ def _axes(a, b, thin, center, grows=.045):
     return np.array(l[:0:-1] + r)
 
 
-def _terrain(dets, v: View, buildings) -> dict:
-    """Ground mesh with one category (asphalt, lawn, soil...) per cell, read from the photo."""
+def _terrain(dets, v: View, buildings, structure=None, reach=0.0) -> dict:
+    """Ground mesh with one category (asphalt, lawn, soil, water...) per cell, read from the photo.
+
+    `structure`: pixels of bridges and far backdrops, which are not ground. `reach`: the ground goes at least that far (a forest behind it)."""
     H, W = v.H, v.W
     cat_map = np.full((H, W), -1)
     for d in sorted((d for d in dets if d["obj"]["kind"] in FLOORS),
                     key=lambda d: d["score"] + (.3 if d["obj"]["kind"] in ("curb", "sidewalk", "trail") else 0)):
         cat_map[geo.load_mask(d["mask"])] = CATEGORIES.index(FLOORS[d["obj"]["kind"]])
+    if structure is not None:
+        cat_map[structure] = -1
     bases = np.full((H, W), -1)                        # under a plant there is soil; under a car, asphalt
     for d in dets:
         if d["obj"]["category"] in ("plant", "rock", "car") and d["obj"]["kind"] not in ("tree",):
@@ -584,7 +604,7 @@ def _terrain(dets, v: View, buildings) -> dict:
     _, (iy, ix) = ndimage.distance_transform_edt(cat_map < 0, sampling=(1.0, .35), return_indices=True)   # what is covered looks like what it has on its sides
     full = cat_map[iy, ix]
     all_volumes = [y for b in buildings for y in b["volumes"]]
-    far = max([y["flat"] + y["back"] for y in all_volumes if y["face"] == "front"] + [45.0])
+    far = max([y["flat"] + y["back"] for y in all_volumes if y["face"] == "front"] + [45.0, reach - 30])
     side = max([abs(y["flat"]) + 8 if y["face"] != "front" else max(abs(y["u0"]), abs(y["u1"])) for y in all_volumes] + [30.0])
     X, Y = _axes(-side - 25, side + 25, .05, 0.0), _axes(-6.0, far + 40, .04, 2.5, .03)
     G = np.stack(np.meshgrid((X[1:] + X[:-1]) / 2, (Y[1:] + Y[:-1]) / 2, indexing="ij"), -1)
@@ -610,6 +630,92 @@ def _terrain(dets, v: View, buildings) -> dict:
             colors[n] = mt.mask_color(v.img, s, (25, 75))
     return {"x": X.round(3).tolist(), "y": Y.round(3).tolist(), "category": C.astype(int).tolist(), "profile": v.profile.tolist(), "elevation": raise_.round(3).tolist(),
             "categories": CATEGORIES, "colors": colors, "limits": [float(X[0]), float(X[-1]), float(Y[0]), float(Y[-1])]}
+
+
+# ------------------------------------------------------------------ bridges and far backdrops
+BRIDGE_WIDTH, RAIL_HEIGHT = 3.6, 1.1          # a footbridge; the side view does not show its width
+
+
+def _fit(t, y, deg=2):
+    """Polynomial y(t) without the outliers (MoGe is noisy on thin, grazing structures)."""
+    keep = np.ones(len(t), bool)
+    for _ in range(3):
+        c = np.polyfit(t[keep], y[keep], min(deg, max(0, keep.sum() - 2)))
+        r = np.abs(np.polyval(c, t) - y)
+        keep = r <= max(2.5 * np.median(r[keep]) * 1.48, .05)
+    return c
+
+
+def _bridge(d, v: View, n: int) -> dict | None:
+    """Bridge seen from the side: its near edge is measured column by column (railing top, girder bottom, piers below)."""
+    m = geo.load_mask(d["mask"])
+    x0, _, x1, _ = (int(a) for a in d["bbox"])
+    step = max(1, (x1 - x0) // 160)
+    cols = []
+    band = np.zeros_like(m)
+    for u in range(x0, min(x1 + 1, v.W), step):
+        rows = np.flatnonzero(m[:, u])
+        if len(rows) < 4:
+            continue
+        gaps = np.flatnonzero(np.diff(rows) > 2)
+        top, bottom = int(rows[0]), int(rows[gaps[0]] if len(gaps) else rows[-1])
+        if bottom - top < 3:
+            continue
+        q = v.Q[top:bottom + 1, u][v.ok[top:bottom + 1, u]]
+        if len(q) < 3:
+            continue
+        yc = float(np.median(q[:, 1]))
+        if not 1.0 < yc < 2000:
+            continue
+        p = ray_plane([u, u, u], [top, bottom, (top + bottom) / 2], v.c, 1, yc)
+        band[top + (bottom - top) // 3:bottom + 1, u] = True
+        below = int(rows[-1]) - bottom
+        cols.append((u, float(p[2, 0]), yc, float(p[0, 2]), float(p[1, 2]), below if below > max(6, .3 * (bottom - top)) else 0, int(rows[-1])))
+    if len(cols) < 8:
+        return None
+    A = np.array(cols, float)
+    xy = A[:, 1:3]
+    mid = np.median(xy, 0)
+    _, _, vt = np.linalg.svd(xy - mid)
+    e, nrm = vt[0], np.array([-vt[0][1], vt[0][0]])
+    t, s = (xy - mid) @ e, (xy - mid) @ nrm
+    cs, ct, cb = _fit(t, s), _fit(t, A[:, 3]), _fit(t, A[:, 4])
+    lo, hi = np.percentile(t, [1, 99])
+    N = int(np.clip((hi - lo) / 1.5, 12, 80))
+    T = np.linspace(lo, hi, N)
+    P = mid + T[:, None] * e + np.polyval(cs, T)[:, None] * nrm
+    deck = np.polyval(ct, T) - RAIL_HEIGHT
+    bottom = np.clip(np.polyval(cb, T), deck - 3.0, deck - .4)
+    tan = np.gradient(P, axis=0)
+    inward = np.stack([-tan[:, 1], tan[:, 0]], 1) / np.maximum(np.linalg.norm(tan, axis=1), 1e-6)[:, None]
+    cam = np.asarray(v.frame["t"])[:2]
+    inward *= np.sign(((P - cam) * inward).sum(1, keepdims=True) + 1e-9)      # away from the camera
+    piers, run = [], []
+    for c_ in list(A) + [None]:                     # neighbouring columns that hang below the girder: one pier
+        if c_ is not None and c_[5] > 0 and (not run or c_[0] - run[-1][0] <= 3 * step):
+            run.append(c_)
+            continue
+        if len(run) >= 2:
+            r = np.array(run)
+            i = int(np.abs(T - np.median((r[:, 1:3] - mid) @ e)).argmin())
+            z0 = float(ray_plane([np.median(r[:, 0])], [r[:, 6].max()], v.c, 1, float(np.median(r[:, 2])))[0, 2])
+            piers.append({"i": i, "z0": float(min(z0, v.z(P[i, 1]))) - .5})
+        run = [c_] if c_ is not None and c_[5] > 0 else []
+    fascia = mt.mask_color(v.img, band & m) if (band & m).sum() > 100 else [.45, .2, .12]
+    return {"id": f"bridge{n}", "mask": d["mask"], "axis": np.column_stack([P, deck, bottom]).round(3).tolist(), "inward": inward.round(4).tolist(),
+            "width": BRIDGE_WIDTH, "rail": RAIL_HEIGHT, "piers": piers, "fascia_color": fascia}
+
+
+def _backdrop(d, v: View, n: int) -> dict | None:
+    """Mountain or forest far away: a vertical card at its distance with the photo on it (it only has to look right from the camera)."""
+    m = geo.load_mask(d["mask"])
+    q = v.Q[geo.erode(m, 2) & v.ok]
+    depth = float(np.clip(np.median(q[:, 1]) if len(q) > 50 else 800.0, 60, 1500))
+    x0, y0, x1, y1 = d["bbox"]
+    p = ray_plane([x0 - 2, x1 + 2, x1 + 2, x0 - 2], [y0 - 2, y0 - 2, y1 + 2, y1 + 2], v.c, 1, depth)    # top-left, top-right, bottom-right, bottom-left
+    if not np.isfinite(p).all():
+        return None
+    return {"id": f"far{n}", "kind": d["obj"]["kind"], "mask": d["mask"], "corners": p.round(2).tolist(), "depth": round(depth, 1)}
 
 
 # ------------------------------------------------------------------ materials

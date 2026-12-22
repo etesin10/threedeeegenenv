@@ -1,6 +1,7 @@
 """Terrain, buildings, path and sky of exterior scenes. Used by assemble_scene.py."""
 import math
 
+import bmesh
 import bpy
 import numpy as np
 from mathutils import Matrix, Vector
@@ -179,6 +180,100 @@ def _module(h, label, arch, put, M, G, boxes):
         o.visible_shadow = False
 
 
+def _solid(name, V, F):
+    """Like _mesh, with the normals facing out."""
+    o = _mesh(name, V, F)
+    bm = bmesh.new()
+    bm.from_mesh(o.data)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.to_mesh(o.data)
+    bm.free()
+    return o
+
+
+def _sweep(name, rows):
+    """Closed cross-sections (same number of points each) one after another along a path -> solid with end caps."""
+    R = np.asarray(rows, float)
+    n, k = R.shape[:2]
+    F = [(i * k + j, i * k + (j + 1) % k, (i + 1) * k + (j + 1) % k, (i + 1) * k + j) for i in range(n - 1) for j in range(k)]
+    F += [tuple(range(k))[::-1], tuple((n - 1) * k + j for j in range(k))]
+    return _solid(name, R.reshape(-1, 3), F)
+
+
+def _boxes(name, boxes):
+    """Many oriented boxes in one mesh. Each box: centre, along (unit 2D), half sizes (along, across), z0, z1."""
+    V, F = [], []
+    for c, a, (ha, hc), z0, z1 in boxes:
+        a = np.asarray(a, float)
+        nrm = np.array([-a[1], a[0]])
+        base = len(V)
+        for z in (z0, z1):
+            for sa, sc in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+                p = np.asarray(c[:2], float) + sa * ha * a + sc * hc * nrm
+                V.append((p[0], p[1], z))
+        F += [(base, base + 3, base + 2, base + 1), (base + 4, base + 5, base + 6, base + 7)] + \
+             [(base + i, base + (i + 1) % 4, base + 4 + (i + 1) % 4, base + 4 + i) for i in range(4)]
+    return _solid(name, V, F)
+
+
+def _prism(c, r, z0, z1, k=10):
+    """Vertices and faces of a vertical round column."""
+    a = np.linspace(0, 2 * math.pi, k, endpoint=False)
+    V = [(c[0] + r * math.cos(x), c[1] + r * math.sin(x), z) for z in (z0, z1) for x in a]
+    F = [tuple(range(k))[::-1], tuple(range(k, 2 * k))] + [(i, (i + 1) % k, k + (i + 1) % k, k + i) for i in range(k)]
+    return V, F
+
+
+def bridges(E, arch):
+    """Bridges measured from the photo: deck, girder, railings with cables, and piers."""
+    for b in E["exterior"].get("bridges", []):
+        A, IN = np.array(b["axis"]), np.array(b["inward"])
+        P, deck, bottom, w, R = A[:, :2], A[:, 2], A[:, 3], b["width"], b["rail"]
+        tan = np.gradient(P, axis=0)
+        tan /= np.maximum(np.linalg.norm(tan, axis=1), 1e-6)[:, None]
+
+        def rows(sec):
+            return [[(*(P[i] + s * IN[i]), z) for s, z in sec(i)] for i in range(len(P))]
+        label = b["id"]
+        arch(_sweep(f"{label}_deck", rows(lambda i: [(0, deck[i] - .25), (w, deck[i] - .25), (w, deck[i]), (0, deck[i])])), f"{label}_deck", "bridge_deck")
+        arch(_sweep(f"{label}_girder", rows(lambda i: [(-.06, bottom[i]), (w + .06, bottom[i]), (w + .06, deck[i] - .25), (-.06, deck[i] - .25)])),
+             f"{label}_girder", "bridge_fascia")
+        for side, s0 in (("near", .05), ("far", w - .05)):
+            arch(_sweep(f"{label}_rail", rows(lambda i: [(s0 - .035, deck[i] + R - .06), (s0 + .035, deck[i] + R - .06), (s0 + .035, deck[i] + R),
+                                                       (s0 - .035, deck[i] + R)])), f"{label}_rail_{side}", "bridge_rail")
+            for k in range(6):
+                h = .14 + k * (R - .24) / 5
+                arch(_sweep(f"{label}_cable", rows(lambda i: [(s0 - .006, deck[i] + h), (s0 + .006, deck[i] + h), (s0 + .006, deck[i] + h + .012),
+                                                            (s0 - .006, deck[i] + h + .012)])), f"{label}_cable_{side}{k}", "bridge_rail")
+            arc = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))])
+            posts = []
+            for L in np.arange(.5, arc[-1], 1.8):
+                i = min(int(np.searchsorted(arc, L)), len(P) - 1)
+                posts.append((P[i] + s0 * IN[i], tan[i], (.03, .03), deck[i], deck[i] + R))
+            arch(_boxes(f"{label}_posts", posts), f"{label}_posts_{side}", "bridge_rail")
+        V, F = [], []
+        for p in b["piers"]:
+            i = p["i"]
+            for s in (.25 * w, .75 * w):
+                v, f = _prism(P[i] + s * IN[i], .32, p["z0"], bottom[i] - .45)
+                F += [tuple(x + len(V) for x in q) for q in f]
+                V += v
+        if V:
+            arch(_solid(f"{label}_piers", V, F), f"{label}_piers", "bridge_pier")
+            caps = [((P[p["i"]] + w / 2 * IN[p["i"]]), IN[p["i"]], (w / 2 + .15, .35), bottom[p["i"]] - .5, bottom[p["i"]]) for p in b["piers"]]
+            arch(_boxes(f"{label}_caps", caps), f"{label}_caps", "bridge_pier")
+
+
+def backdrops(E, arch, boxes):
+    """Mountains and forest far away: a card with the photo, which only has to look right from the camera."""
+    if boxes:
+        return
+    for b in E["exterior"].get("backdrops", []):
+        o = _mesh(b["id"], b["corners"], [(3, 2, 1, 0)], [(0, 1), (1, 1), (1, 0), (0, 0)])
+        o = arch(o, b["id"], f"exterior_{b['id']}")
+        o.visible_shadow = False
+
+
 def sky(S, ext, light, col_lights):
     """Poly Haven HDRI (without its sun disc) + a sun light in the same direction."""
     w = bpy.data.worlds.new("world")
@@ -224,5 +319,7 @@ def sky(S, ext, light, col_lights):
     d = Vector((math.cos(az) * math.cos(the), math.sin(az) * math.cos(the), math.sin(the)))
     sun.rotation_euler = d.to_track_quat("Z", "Y").to_euler()
     sun.data.energy, sun.data.angle, sun.data.color = 3.5 * light.get("sun", 1.0), .02, light.get("window_color", [1, .95, .88])
+    if ext.get("overcast"):                         # grey sky: the sun only gives a soft, weak shadow
+        sun.data.energy, sun.data.angle = sun.data.energy * .35, math.radians(40)
     col_lights.objects.link(sun)
     return lightb.inputs[1]

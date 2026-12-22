@@ -61,7 +61,10 @@ The flow decides by itself whether the photo is an exterior: the LLM says so or,
 | Far buildings | A simple volume with the photo of its facade |
 | Trees, bushes, rocks, signs | Own models (`scripts/blender/nature.py`), in seconds. A few models repeated at different sizes |
 | Cars | One TRELLIS.2 model per kind (sedan, SUV, pickup), in silver, and copies painted in each car's color |
-| Sky and sun | Poly Haven CC0 HDRI, with a sun light in the same direction |
+| Water (river, lake) | Part of the terrain: a flat surface in the photo's color, slightly rough |
+| Bridges | Measured from the photo column by column: deck, girder, railing with cables and piers. The width is not seen from the side: 3.6 m is assumed |
+| Mountains, far forest | A card at their distance with the photo itself: right from the camera, flat from anywhere else |
+| Sky and sun | Poly Haven CC0 HDRI, with a sun light in the same direction. If the photo's sky is grey and bright, an overcast HDRI and a soft, weak sun |
 
 ### Memory
 The LLM and ComfyUI do not fit at the same time, so the flow alternates them. At the end it reloads in LM Studio whatever was there.

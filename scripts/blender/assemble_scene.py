@@ -165,6 +165,8 @@ if EXT:
     import exterior_bl
     exterior_bl.terrain(E, arch, MATS, BOXES)
     exterior_bl.buildings(E, arch, put, MATS, BOXES)
+    exterior_bl.bridges(E, arch)
+    exterior_bl.backdrops(E, arch, BOXES)
 else:
     room_()
 
