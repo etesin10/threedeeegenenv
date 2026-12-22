@@ -241,7 +241,7 @@ def generate_trellis(ctx, t: dict, folder: Path) -> dict:
     cfg["textures"]["resolution"] = ctx.cfg["objects"]["texture"] if tam != "little" else 1024
     if tam == "little":
         cfg["mid_poly"]["remesh_resolution"] = 512
-    key = f"{slug(t['kind'])}_{footprint(Path(t['ref']).read_bytes(), tri, cfg['trellis'], cfg['textures'], cfg['mid_poly']['remesh_resolution'])}"
+    key = f"{slug(t['kind'] or t['asset'])}_{footprint(Path(t['ref']).read_bytes(), tri, cfg['trellis'], cfg['textures'], cfg['mid_poly']['remesh_resolution'])}"
     d = in_library(key)
     if d:
         ctx.log(f"    {t['asset']}: already in the library ({key})")

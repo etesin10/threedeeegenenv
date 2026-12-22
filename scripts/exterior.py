@@ -158,8 +158,11 @@ def build(P: np.ndarray, f: float, dets: list[dict], cfg: dict, img: np.ndarray,
     clutter = union(*[t for t, x in VOCABULARY.items() if x[2] in ("car", "plant", "rock", "post")])
     openings = [d for d in dets if d["obj"]["category"] == "opening"]
     buildings = [b for i, d in enumerate(eds[:6]) if (b := _building(d, v, openings, clutter, principal=i == 0, n=i))]
-    objs, far_objs = _objects(dets, v, buildings, structure, union(*[t for t, c in FLOORS.items() if c in PHOTO_GROUND]))
     bridges = [b for i, d in enumerate(d for d in dets if d["obj"]["category"] == "bridge") if (b := _bridge(d, v, i))]
+    structure = union(*[t for t, x in VOCABULARY.items() if x[2] == "far"])    # a "bridge" that did not hold up as one is ground again
+    for b in bridges:
+        structure |= geo.load_mask(b["mask"])
+    objs, far_objs = _objects(dets, v, buildings, structure, union(*[t for t, c in FLOORS.items() if c in PHOTO_GROUND]))
     backdrops = [b for i, d in enumerate(d for d in dets if d["obj"]["category"] == "far") if (b := _backdrop(d, v, i))]
     far_d = float(np.median([b["depth"] for b in backdrops])) if backdrops else 2 * FAR_CARD
     backdrops += [b for i, (d, y) in enumerate(far_objs) if (b := _backdrop(d, v, len(backdrops) + i, y if y > FAR_CARD else far_d))]
@@ -742,6 +745,8 @@ def _bridge(d, v: View, n: int) -> dict | None:
     inward = np.stack([-tan[:, 1], tan[:, 0]], 1) / np.maximum(np.linalg.norm(tan, axis=1), 1e-6)[:, None]
     cam = np.asarray(v.frame["t"])[:2]
     inward *= np.sign(((P - cam) * inward).sum(1, keepdims=True) + 1e-9)      # away from the camera
+    if np.median(upper - v.z(P[:, 1])) < 1.2 or hi - lo < 6:
+        return None                                   # low or short: a curb, a beam or a bench, not a bridge
     piers, pier_px = _piers(A, m, v, T, mid, e, upper, step)
     for p_ in piers:
         p_["cap_z1"] = round(min(p_["cap_z1"], float(bottom[p_["i"]])), 2)

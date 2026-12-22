@@ -597,7 +597,13 @@ def _ground_photo(img, T: dict, n: str, e: dict, d: Path, sky_png: Path) -> Path
     m[uv[ok, 1].astype(int), uv[ok, 0].astype(int)] = True
     m = ndimage.binary_closing(ndimage.binary_dilation(m, iterations=6), iterations=10)
     water = m & ~(np.asarray(Image.open(sky_png).convert("L")) > 127) if sky_png.exists() else m
-    for x in e["exterior"].get("bridges", []) + e["objects"]:    # what stands on the ground is not the ground
+    loose = np.zeros_like(water)
+    for x in e["objects"]:
+        loose |= geo.load_mask(x["mask"])
+    if (water & loose).sum() > .25 * water.sum():
+        return None                                   # a flower bed: the photo is mostly plants, the tile works better
+    water &= ~loose                                   # what stands on the ground is not the ground
+    for x in e["exterior"].get("bridges", []):
         water &= ~geo.load_mask(x["mask"])
     if water.sum() < 500:
         return None
