@@ -241,7 +241,7 @@ def generar_trellis(ctx, t: dict, carpeta: Path) -> dict:
     cfg["texturas"]["resolucion"] = ctx.cfg["objetos"]["textura"] if tam != "pequeno" else 1024
     if tam == "pequeno":
         cfg["mid_poly"]["remesh_resolucion"] = 512
-    clave = f"{slug(t['tipo'])}_{huella(Path(t['ref']).read_bytes(), tri, cfg['trellis'], cfg['texturas'], cfg['mid_poly']['remesh_resolucion'])}"
+    clave = f"{slug(t['tipo'] or t['asset'])}_{huella(Path(t['ref']).read_bytes(), tri, cfg['trellis'], cfg['texturas'], cfg['mid_poly']['remesh_resolucion'])}"
     d = en_biblioteca(clave)
     if d:
         ctx.log(f"    {t['asset']}: ya estaba en la biblioteca ({clave})")

@@ -8,6 +8,7 @@ from PIL import Image
 
 import geometria as geo
 import materiales as mt
+from comun import ARMARIOS
 
 
 def lado_a_lado(ref: Path, render: Path, dst: Path, superponer=False) -> Path:
@@ -122,7 +123,7 @@ def igualar_luces(c, e: dict, r: dict, ids: dict) -> dict[str, float]:
     h, w = next(iter(capas.values())).shape[:2]
     foto = np.asarray(Image.fromarray((r["foto"] * 255).astype(np.uint8)).resize((w, h), Image.BOX)).astype(float) / 255
     I = leer_ids(c.tmp / "ids.png", (w, h))
-    tipo = {o["instancia"]: "armario" if o["tipo"].startswith("armario") else o["asset"] for o in e["objetos"]}
+    tipo = {o["instancia"]: "armario" if o["tipo"] in ARMARIOS else o["asset"] for o in e["objetos"]}
     por = {o["instancia"]: o for o in e["objetos"]}
     zonas = []
     for i, n in ids.items():
@@ -174,7 +175,7 @@ def corregir(c, e: dict, r: dict, primera: bool) -> bool:
                     _escalar(c, m, f, c.salida / "objetos" / "arquitectura" / "texturas")
         elif n in por and v["px"] >= 60 and por[n].get("clase") != "coche" and por[n]["plantilla"] != "arbol":   # pintura ya puesta; copas con cielo detras
             o = por[n]                                  # los muebles de un mismo juego comparten correccion
-            clave = "armario" if o["tipo"].startswith("armario") else o["tipo"] if o["ruta_real"] != "trellis" else o["asset"]
+            clave = "armario" if o["tipo"] in ARMARIOS else o["tipo"] if o["ruta_real"] != "trellis" else o["asset"]
             grupos.setdefault(clave, []).append((o["asset"], v))
     cambios = {}
     for xs in grupos.values():

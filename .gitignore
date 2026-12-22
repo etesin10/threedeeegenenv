@@ -17,3 +17,9 @@ config.local.yaml
 *.log
 *.db
 .ruff_cache/
+# carpetas de la version en ingles (rama english) y carpetas apartadas para borrar
+01_input/
+output/
+library/objects/
+library/materials/
+_para_borrar_*/

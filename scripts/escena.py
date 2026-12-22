@@ -28,6 +28,7 @@ os.environ.setdefault("OPENBLAS_NUM_THREADS", "4")
 import numpy as np  # noqa: E402
 from langgraph.graph import END, START, StateGraph  # noqa: E402
 from PIL import Image  # noqa: E402
+from scipy import ndimage  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import analisis  # noqa: E402
@@ -40,7 +41,7 @@ import materiales as mt  # noqa: E402
 import objetos as ob  # noqa: E402
 import vision  # noqa: E402
 from cerebro import Cerebro  # noqa: E402
-from comun import (D_IN, D_OUT, IMG_EXT, ROOT, BlenderError, Registro, Turno, blender, cargar_config, guardar_json,  # noqa: E402
+from comun import (ARMARIOS, D_IN, D_OUT, IMG_EXT, ROOT, BlenderError, Registro, Turno, blender, cargar_config, guardar_json,  # noqa: E402
                    leer_json, slug)
 
 S_MONTAR = ROOT / "scripts" / "blender" / "montar_escena.py"
@@ -50,7 +51,7 @@ PAUSAS = ("maqueta", "objetos", "revisar")
 
 PROMPT_REVISOR = """Imagen 1: la foto de referencia. Imagen 2: el render de la escena 3D reconstruida con la misma camara.
 Objetos de la escena (instancia: tipo): {lista}
-Compara y senala SOLO defectos claros y corregibles. Acciones posibles:
+{estructura}Compara y senala SOLO defectos claros y corregibles. Acciones posibles:
  - "girar": el objeto mira hacia otro lado. Indica "grados" (antihorario visto desde arriba).
  - "regenerar": el modelo no se parece en nada al objeto real. Indica "descripcion" en ingles para generarlo mejor.
  - "quitar": en la foto no existe ese objeto.
@@ -167,7 +168,8 @@ def analizar(c: Ctx) -> dict:
 
 CONOCIDO = ("tree", "pine", "fir", "spruce", "bush", "shrub", "plant", "flower", "grass", "lawn", "lavender", "hedge", "car", "suv", "truck", "pickup", "vehicle", "van",
             "sedan", "building", "house", "roof", "window", "door", "facade", "wall", "siding", "cladding", "sky", "cloud", "road", "street", "asphalt", "parking", "sidewalk", "curb",
-            "path", "walkway", "paver", "stone", "rock", "boulder", "soil", "mulch", "dirt", "ground", "gravel", "sign", "person", "people", "balcony", "hose", "marking", "line", "post")
+            "path", "walkway", "paver", "stone", "rock", "boulder", "soil", "mulch", "dirt", "ground", "gravel", "sign", "person", "people", "balcony", "hose", "marking", "line", "post",
+            "bridge", "deck", "railing", "rail", "fascia", "pier", "girder", "river", "water", "lake", "stream", "mountain", "peak", "hill", "forest")
 
 
 def _lugar(c: Ctx, r: dict) -> None:
@@ -320,7 +322,7 @@ def objetos(c: Ctx, solo: set[str] | None = None) -> dict:
     res, fallidos = {}, []
     # 1) plantillas, planos y telas: segundos
     lote, pend = [], []
-    col_armarios = mt.color_comun(img, [o for o in e["objetos"] if o["tipo"].startswith("armario")])
+    col_armarios = mt.color_comun(img, [o for o in e["objetos"] if o["tipo"] in ARMARIOS])
     if col_armarios:
         e["colores"]["armario"] = col_armarios
     if not solo and not e.get("exterior"):
@@ -530,6 +532,27 @@ def _materiales_exterior(c: Ctx, e: dict, img) -> dict:
     M["vidrio"] = {"color": [.80, .86, .90], "rug": .03, "transmision": 1.0, "ior": 1.6}   # de dia se ve sobre todo el reflejo
     M["interior_ed"] = {"color": [.75, .73, .70], "rug": .9, "emision": .25}
     M["tejado"], M["fondo_ed"] = {"color": [.30, .28, .26], "rug": .8}, {"color": [.5, .5, .5], "rug": .8}
+    M["agua"] = {"color": col.get("agua", [.34, .5, .52]), "rug": .3}
+    T = x["terreno"]
+    foto = c.cfg.get("texturas_foto", True)
+    for n, rug in (("agua", .25), ("grava", .95), ("tierra", .95)):   # ondas, cantos sueltos, una orilla: ningun mosaico los repite; la foto si
+        f = _suelo_foto(img, T, n, e, d, c.tmp / "cielo.png") if foto and n in T["colores"] else None
+        if f:
+            M[n] = {"color": [1, 1, 1], "tex": {"base": str(f)}, "rug": rug, "uv_camara": True}
+    for b in x.get("puentes", []):                 # madera y hormigon CC0 con los colores de la foto
+        M["puente_viga"] = c.bib.familia("madera", b["color_viga"], d)
+        M["puente_pila"] = c.bib.familia("hormigon", b.get("color_pilas", [.55, .55, .53]), d)
+        M["puente_tablero"] = {"color": [.55, .53, .50], "rug": .85}
+        M["puente_barandilla"] = {"color": [.62, .63, .65], "metal": 1.0, "rug": .35}
+    for b in x.get("fondos", []):              # lejos: la propia foto, con luz propia como la vista por una ventana
+        if "cresta" in b:                           # sin pixeles de la foto: roca o bosque con el color medido
+            M[f"relieve_{b['id']}"] = c.bib.familia("roca", b["color"], d) if b["tipo"] == "montana" else {"color": b["color"], "rug": .95}
+            continue
+        t = geo.rectificar(img, np.array(b["esquinas"]), e["marco"], e["f"], (1600, max(64, int(1600 * _ratio(b["esquinas"])))), geo.cargar_mascara(b["mascara"]))
+        d.mkdir(parents=True, exist_ok=True)
+        f = d / f"T_{b['id']}.png"
+        Image.fromarray(t).save(f)
+        M[f"exterior_{b['id']}"] = {"color": [1, 1, 1], "tex": {"base": str(f)}, "emision": 1.0, "rug": 1, "alfa": True}
     if x["losas"]:
         M["losa"] = c.bib.familia("roca", np.median([l["color"] for l in x["losas"]], 0).tolist(), d)
     hs = [h for b in x["edificios"] for h in b["huecos"]]
@@ -552,7 +575,7 @@ def _materiales_exterior(c: Ctx, e: dict, img) -> dict:
                 continue
             for i, s in enumerate(y.get("segmentos", [])):
                 M[f"fachada_{k}_{i}"] = _revestimiento(c, img, m, e, y, s, d, f"fachada_{k}_{i}")
-    ruta = c.bib.cielo()
+    ruta = (c.bib.cielo("kloofendal_overcast_puresky") if x.get("nublado") else None) or c.bib.cielo()     # foto gris, cielo gris
     if ruta:
         shutil.copy2(ruta, c.salida / "cielo.hdr")
         x["hdri"] = {"ruta": ruta}
@@ -560,6 +583,44 @@ def _materiales_exterior(c: Ctx, e: dict, img) -> dict:
     e["materiales_arq"] = M
     c.guardar(e)
     return {k: v.get("origen") or v.get("familia") or "color" for k, v in M.items()}
+
+
+def _suelo_foto(img, T: dict, n: str, e: dict, d: Path, png_cielo: Path) -> Path | None:
+    """La foto, con lo que no es este suelo (puente, pilas, plantas, otros suelos) relleno con su pixel mas cercano: textura para UV proyectadas desde la camara."""
+    X, Y, C = np.array(T["x"]), np.array(T["y"]), np.array(T["clase"])
+    k = T["clases"].index(n)
+    gx, gy = np.meshgrid((X[:-1] + X[1:]) / 2, (Y[:-1] + Y[1:]) / 2, indexing="ij")
+    pts = np.column_stack([gx[C == k], gy[C == k], np.zeros((C == k).sum())])
+    if len(pts) < 20:
+        return None
+    H, W = img.shape[:2]
+    uv = geo.proyectar(pts, e["marco"], e["f"], W, H)
+    ok = (uv[:, 2] > 0) & (uv[:, 0] >= 0) & (uv[:, 0] < W) & (uv[:, 1] >= 0) & (uv[:, 1] < H)
+    m = np.zeros((H, W), bool)
+    m[uv[ok, 1].astype(int), uv[ok, 0].astype(int)] = True
+    m = ndimage.binary_closing(ndimage.binary_dilation(m, iterations=6), iterations=10)
+    zona = m & ~(np.asarray(Image.open(png_cielo).convert("L")) > 127) if png_cielo.exists() else m
+    sueltos = np.zeros_like(zona)
+    for x in e["objetos"]:
+        sueltos |= geo.cargar_mascara(x["mascara"])
+    if (zona & sueltos).sum() > .25 * zona.sum():
+        return None                                   # un parterre: la foto es casi todo plantas, el mosaico queda mejor
+    zona &= ~sueltos                                 # lo que esta sobre el suelo no es suelo
+    for x in e["exterior"].get("puentes", []):
+        zona &= ~geo.cargar_mascara(x["mascara"])
+    if zona.sum() < 500:
+        return None
+    _, (iy, ix) = ndimage.distance_transform_edt(~zona, return_indices=True)
+    d.mkdir(parents=True, exist_ok=True)
+    f = d / f"T_{n}_foto.png"
+    Image.fromarray(img[iy, ix]).save(f)
+    return f
+
+
+def _ratio(esquinas) -> float:
+    """Alto / ancho de un rectangulo dado por sus esquinas (sup-izq, sup-der, inf-der, inf-izq)."""
+    a, b, _, d = np.asarray(esquinas, float)
+    return float(np.clip(np.linalg.norm(d - a) / max(np.linalg.norm(b - a), 1e-6), .05, 4))
 
 
 def _foto_fachada(img, m, e, y, rect, lado_px=1024) -> np.ndarray:
@@ -808,11 +869,28 @@ def ensamblar(c: Ctx) -> dict:
     return {"error_color": medidas, "solape_medio": r["solape_medio"]}
 
 
+def _lista_estructuras(e: dict) -> str:
+    """Lo que la escena tiene ademas de los objetos sueltos, para que el revisor no lo de por ausente."""
+    x = e.get("exterior")
+    if not x:
+        return ""
+    T = x["terreno"]
+    tengo = sorted({T["clases"][k] for fila in T["clase"] for k in fila if k >= 0})
+    partes = [f"terreno ({', '.join(tengo)})"] if tengo else []
+    partes += [f"{len(x['edificios'])} edificio(s)"] if x.get("edificios") else []
+    partes += [f"{len(x['puentes'])} puente(s) con tablero, viga, barandilla y pilas"] if x.get("puentes") else []
+    lejos = sorted({b["tipo"] for b in x.get("fondos", []) if "cresta" not in b})
+    partes += [f"a lo lejos {', '.join(lejos)} como fichas planas con la foto"] if lejos else []
+    cresta = sorted({b["tipo"] for b in x.get("fondos", []) if "cresta" in b})
+    partes += [f"a lo lejos {', '.join(cresta)} como relieve 3D sencillo"] if cresta else []
+    return f"Tambien construido, no editable aqui: {'; '.join(partes)}.\n" if partes else ""
+
+
 def revisar(c: Ctx, ronda: int) -> dict:
     """El LLM compara render y foto. Sin LLM, reglas: solape de silueta por objeto."""
     e, limite = c.escena, c.cfg["agente"]["max_rondas_revision"]
     lista = ", ".join(f"{o['instancia']}: {o['tipo']}" for o in e["objetos"])
-    r = c.cerebro.preguntar("revisor", PROMPT_REVISOR.format(lista=lista), [c.referencia, c.tmp / "control.png"])
+    r = c.cerebro.preguntar("revisor", PROMPT_REVISOR.format(lista=lista, estructura=_lista_estructuras(e)), [c.referencia, c.tmp / "control.png"])
     sig, hechas = "exportar", []
     if r and ronda < limite:
         por = {o["instancia"]: o for o in e["objetos"]}
@@ -959,7 +1037,7 @@ def procesar(cfg: dict, nombre: str, revision: str, desde: str | None = None, co
         c.informe = {"historial": [], "tiempos_s": {}}
     c.log(f"Escenas3D | {nombre} | cerebro: {cfg['llm']['proveedor']} | revision: {revision}" + (f" | desde: {desde}" if desde else ""))
     c.informe.pop("error", None)                       # el de la corrida anterior, si se retoma
-    c.informe.update(nombre=nombre, llm=cfg["llm"]["proveedor"], estado="en_curso")
+    c.informe.update(nombre=nombre, llm=cfg["llm"]["proveedor"], estado="en_curso", texturas_foto=bool(cfg.get("texturas_foto", True)))
     t0, corte = time.time(), None
     try:
         s = construir_grafo(c, revision, desde).invoke({"ronda": 0}, {"recursion_limit": 60})
@@ -1008,6 +1086,7 @@ def main() -> int:
     ap.add_argument("--blender", choices=["auto", "mcp", "headless"], help="ventana abierta con el addon MCP, o sin interfaz")
     ap.add_argument("--desde", choices=ETAPAS)
     ap.add_argument("--continuar", action="store_true")
+    ap.add_argument("--sin-texturas-foto", action="store_true", help="nada sale de los pixeles de la foto: materiales CC0 y relieve 3D")
     ap.add_argument("--grafo", action="store_true")
     a = ap.parse_args()
     cfg = cargar_config()
@@ -1016,6 +1095,8 @@ def main() -> int:
     if a.blender:
         cfg["blender"]["modo"] = a.blender
     rev = a.revision or cfg.get("revision", "nunca")
+    if a.sin_texturas_foto:
+        cfg["texturas_foto"] = False
     if a.grafo:
         class _C:                                      # el dibujo no necesita servicios
             pass

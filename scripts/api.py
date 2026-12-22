@@ -69,6 +69,7 @@ class Opciones(BaseModel):
     llm: str
     revision: Revision = Revision.nunca
     blender: ModoBlender = ModoBlender.auto
+    texturas_foto: bool = True
 
 
 class Trabajo(BaseModel):
@@ -263,6 +264,8 @@ def crear_app(cola: Cola | None = None, cfg: dict | None = None) -> FastAPI:
         permitir_pago: Annotated[bool, Form(description="Obligatorio para los proveedores de pago")] = False,
         revision: Annotated[Revision, Form(description="pausas: se detiene en maqueta, objetos y revisar hasta que llames a /continuar")] = Revision.nunca,
         blender: Annotated[ModoBlender, Form(description="auto: en tu Blender abierto si se puede; headless: siempre sin ventana")] = ModoBlender.auto,
+        texturas_foto: Annotated[bool, Form(description="true: agua, grava, tierra y montanas/objetos lejanos usan los pixeles de la propia foto "
+                                                         "(mas fiel desde su camara, plano desde otros angulos). false: materiales CC0 y relieve 3D")] = True,
     ):
         """Guarda la entrada, la pone en la cola y responde enseguida con el id. La escena se genera despues."""
         fotos, texto, notas = fotos or [], (texto or "").strip(), (notas or "").strip()
@@ -270,7 +273,7 @@ def crear_app(cola: Cola | None = None, cfg: dict | None = None) -> FastAPI:
             raise HTTPException(422, "envia fotos o texto: uno de los dos, y solo uno (para indicaciones junto a una foto usa 'notas')")
         if len(fotos) > MAX_FOTOS:
             raise HTTPException(422, f"como mucho {MAX_FOTOS} fotos")
-        op = Opciones(llm=validar_llm(llm, permitir_pago, cfg), revision=revision, blender=blender)
+        op = Opciones(llm=validar_llm(llm, permitir_pago, cfg), revision=revision, blender=blender, texturas_foto=texturas_foto)
         guardar = {}
         for k, f in enumerate(fotos):
             b, ext = leer_foto(f)

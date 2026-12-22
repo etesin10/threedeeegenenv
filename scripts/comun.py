@@ -16,6 +16,8 @@ ROOT = Path(__file__).resolve().parent.parent
 D_IN, D_OUT, D_LIB, D_LOG = (ROOT / d for d in ("01_entrada", "salida", "library", "logs"))
 IMG_EXT = {".png", ".jpg", ".jpeg", ".webp"}
 
+ARMARIOS = ("armario_alto", "armario_bajo")      # un mismo juego de cocina: comparten color (las diferencias de la foto son luz)
+
 
 def fundir(base: dict, encima: dict) -> dict:
     """Copia de `base` con los valores de `encima`, entrando en los apartados anidados."""

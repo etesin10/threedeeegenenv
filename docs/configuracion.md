@@ -24,6 +24,7 @@ En `config.local.yaml` pon solo lo que cambie; lo demás sale de `config.yaml`. 
 | `llm.modelo_residente` | `null` | Modelo que se deja en LM Studio al acabar si no había ninguno |
 | `llm.lms_exe` | `auto` | Programa `lms` de LM Studio |
 | `revision` | `nunca` | `pausas` para parar en maqueta, objetos y revisar |
+| `texturas_foto` | `true` | `false`: nada de la escena sale de los píxeles de la foto (suelo, montañas y objetos lejanos); en su lugar, materiales CC0 y relieve 3D |
 | `agente.max_rondas_revision` | 2 | Rondas de corrección |
 | `agente.max_reintentos_objeto` | 1 | Reintentos por objeto |
 | `agente.semilla` | 42 | Cámbiala para obtener otra versión |
@@ -70,6 +71,7 @@ Con Ollama, la memoria no se gestiona sola: si no cabe junto a ComfyUI, descarga
 | `--escena NOMBRE` | Solo esa carpeta |
 | `--llm NOMBRE` | Proveedor, o `ninguno` |
 | `--revision pausas` | Para en maqueta, objetos y revisar |
+| `--sin-texturas-foto` | Igual que `texturas_foto: false` para esta corrida |
 | `--continuar` | Sigue tras una pausa o un corte |
 | `--desde ETAPA` | Rehace desde `preparar`, `analizar`, `medir`, `maqueta`, `objetos`, `materiales`, `ensamblar`, `revisar` o `exportar` |
 | `--blender auto\|mcp\|headless` | Dónde se monta |

@@ -134,3 +134,26 @@ def test_rehacer_no_genera_un_coche_por_color():
     e = {"objetos": [{"asset": "coche_suv_rojo", "asset_base": "coche_suv"}, {"asset": "coche_suv_gris", "asset_base": "coche_suv"}, {"asset": "roca_a"}]}
     assert escena._sin_pintar(e, {"coche_suv_rojo"}) >= {"coche_suv"}
     assert [o["asset"] for o in e["objetos"]] == ["coche_suv", "coche_suv", "roca_a"]
+
+
+def test_ajuste_del_puente_ignora_puntos_sueltos():
+    t = np.linspace(-20, 20, 60)
+    y = .01 * t ** 2 + 3
+    y[::9] += 15                                          # MoGe falla en una barandilla fina
+    assert np.allclose(np.polyval(X._encajar(t, y), t), .01 * t ** 2 + 3, atol=.05)
+
+
+def test_un_arbol_que_acaba_sobre_el_puente_esta_detras():
+    s = np.zeros((100, 100), bool)
+    s[60:80] = True                                       # el puente
+    m = np.zeros_like(s)
+    m[30:59, 40:50] = True                                # una copa que acaba en la barandilla
+    assert X._detras(m, s, [40, 30, 50, 59])
+    assert not X._detras(m, s, [40, 10, 50, 30])          # acaba en cielo o suelo: esta donde esta
+
+
+def test_la_viga_ignora_lo_que_cuelga_debajo():
+    t = np.linspace(-30, 30, 80)
+    z = -.002 * t ** 2 + 2.0
+    z[5:20] -= 3.0                                        # una pila y su cabezal, pegados a la viga en la mascara
+    assert np.allclose(np.polyval(X._ajustar_arriba(t, z), t), -.002 * t ** 2 + 2.0, atol=.1)

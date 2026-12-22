@@ -286,3 +286,18 @@ def test_salud_no_da_por_bueno_un_blender_que_no_esta(e):
     with TestClient(api.crear_app(e.cola(), cfg), base_url="http://127.0.0.1") as c:
         s = c.get("/salud").json()
     assert s["blender"] is False and s["ok"] is False
+
+
+def test_texturas_foto_viaja_de_la_peticion_a_la_linea_de_ordenes(e):
+    with e.cliente() as c:
+        t = enviar(c, "plain", texturas_foto="false").json()
+        assert t["opciones"]["texturas_foto"] is False
+        esperar(c, t["id"], "terminado")
+        t2 = enviar(c, "foto").json()
+        assert t2["opciones"]["texturas_foto"] is True
+        esperar(c, t2["id"], "terminado")
+        lineas = (e.raiz / "orden.txt").read_text().splitlines()
+    assert lineas[0].endswith("--sin-texturas-foto") and "--sin-texturas-foto" not in lineas[1]
+    schema = api.crear_app(e.cola(), cargar_config()).openapi()
+    form = next(s for k, s in schema["components"]["schemas"].items() if "texturas_foto" in s.get("properties", {}) and "fotos" in s["properties"])
+    assert form["properties"]["texturas_foto"]["default"] is True

@@ -30,9 +30,13 @@ VOCABULARIO = {
     "seto": ("hedge", 8, "planta", "arbusto", [200, 90, 90], -.05),
     "roca": ("boulder", 40, "roca", "roca", [70, 50, 45], 0), "losa": ("paving stone", 40, "losa", None, None, 0),
     "senal": ("sign post", 6, "poste", "senal", [35, 5, 180], 0),
+    "agua": ("water", 3, "zona", None, None, 0),
+    "puente": ("bridge", 2, "puente", None, None, .3),
+    "montana": ("mountain", 3, "lejos", None, None, .3), "bosque": ("forest", 3, "lejos", None, None, 0),
 }
-SUELOS = {"calle": "asfalto", "asfalto": "asfalto", "cesped": "cesped", "tierra": "tierra", "acera": "acera", "bordillo": "acera", "sendero": "tierra", "grava": "grava"}
-CLASES = ["asfalto", "cesped", "tierra", "acera", "grava"]                     # orden de los indices del mapa de terreno
+SUELOS = {"calle": "asfalto", "asfalto": "asfalto", "cesped": "cesped", "tierra": "tierra", "acera": "acera", "bordillo": "acera", "sendero": "tierra", "grava": "grava",
+          "agua": "agua"}
+CLASES = ["asfalto", "cesped", "tierra", "acera", "grava", "agua"]                     # orden de los indices del mapa de terreno
 PALABRAS_EXT = re.compile(r"\b(exterior|jardin|jardín|calle|edificio|fachada|parque|bosque|aparcamiento|carretera|plaza|playa|"
                           r"outdoor|street|building|facade|park|forest|parking|road|courtyard)\b", re.I)
 PINTURAS = {"blanco": [.80, .80, .79], "plata": [.56, .57, .58], "gris": [.28, .29, .31], "negro": [.05, .05, .055], "rojo": [.55, .05, .06],
@@ -56,8 +60,9 @@ def es_exterior(dets_cielo: list[dict], H: int, W: int) -> bool:
 
 
 # ------------------------------------------------------------------ reparto de detecciones
-MINIMO = {"zona": .45, "edificio": .45, "hueco": .5, "coche": .5, "planta": .5, "roca": .5, "losa": .5, "poste": .6, "extra": .6}
-GRUPO = {"coche": 0, "planta": 1, "roca": 2, "losa": 3, "hueco": 4, "edificio": 5, "poste": 6, "extra": 7}
+MINIMO = {"zona": .45, "edificio": .45, "hueco": .5, "coche": .5, "planta": .5, "roca": .5, "losa": .5, "poste": .6, "extra": .6,
+           "puente": .45, "lejos": .45}
+GRUPO = {"coche": 0, "planta": 1, "roca": 2, "losa": 3, "hueco": 4, "edificio": 5, "poste": 6, "extra": 7, "puente": 8, "lejos": 9}
 
 
 def repartir(dets: list[dict], objs: list[dict]) -> list[dict]:
@@ -142,7 +147,8 @@ def construir(P: np.ndarray, f: float, dets: list[dict], cfg: dict, img: np.ndar
                 u |= geo.cargar_mascara(d["mascara"])
         return u
     eds = sorted((d for d in dets if d["obj"]["clase"] == "edificio"), key=lambda d: -d["area"])
-    suelo = union(*SUELOS)
+    estructura = union(*[t for t, x in VOCABULARIO.items() if x[2] in ("puente", "lejos")])   # el tablero de un puente suele responder a "road"
+    suelo = union(*SUELOS) & ~estructura
     ed = geo.cargar_mascara(eds[0]["mascara"]) if eds else None
     marco = geo.marco_habitacion(P, suelo, ed)
     v = Vista(P, f, marco, img)
@@ -152,13 +158,31 @@ def construir(P: np.ndarray, f: float, dets: list[dict], cfg: dict, img: np.ndar
     estorbos = union(*[t for t, x in VOCABULARIO.items() if x[2] in ("coche", "planta", "roca", "poste")])
     huecos = [d for d in dets if d["obj"]["clase"] == "hueco"]
     edificios = [b for i, d in enumerate(eds[:6]) if (b := _edificio(d, v, huecos, estorbos, principal=i == 0, n=i))]
-    objs = _objetos(dets, v, edificios)
+    puentes = [b for i, d in enumerate(d for d in dets if d["obj"]["clase"] == "puente") if (b := _puente(d, v, i))]
+    estructura = union(*[t for t, x in VOCABULARIO.items() if x[2] == "lejos"])    # un "puente" que no se sostiene como tal vuelve a ser suelo
+    for b in puentes:
+        estructura |= geo.cargar_mascara(b["mascara"])
+    foto = cfg.get("texturas_foto", True)            # False: nada de la escena sale de los pixeles de la propia foto
+    objs, lejanos = _objetos(dets, v, edificios, estructura, union(*[t for t, c in SUELOS.items() if c in SUELO_FOTO]) if foto else None,
+                              LEJOS_FICHA if foto else float("inf"))
+    fondos = [b for i, d in enumerate(d for d in dets if d["obj"]["clase"] == "lejos") if (b := _fondo(d, v, i, relieve=not foto))]
+    prof_lejos = float(np.median([b["prof"] for b in fondos])) if fondos else 2 * LEJOS_FICHA
+    if foto:
+        fondos += [b for i, (d, y) in enumerate(lejanos) if (b := _fondo(d, v, len(fondos) + i, y if y > LEJOS_FICHA else prof_lejos))]
+    det_cielo = max((d for d in dets if d["obj"]["tipo"] == "cielo"), key=lambda d: d["area"], default=None)
+    nublado = False
+    if det_cielo is not None:
+        s = img[geo.cargar_mascara(det_cielo["mascara"])].astype(float) / 255
+        nublado = bool(len(s) > 500 and (s.max(1) - s.min(1)).mean() < .07 and s.mean() > .5)   # gris y luminoso: luz suave, sin sol
+    if puentes or fondos:
+        log(f"  {len(puentes)} puente(s), {len(fondos)} fondo(s) lejano(s)")
     e = {"W": W, "H": H, "f": f, "marco": {"R": marco["R"].tolist(), "t": marco["t"].tolist()}, "paredes": {}, "ventanas": [],
          "calidad_suelo": float(marco["calidad_suelo"]), "techo": 0.0, "objetos": objs}
-    ter = _terreno(dets, v, edificios)
+    ter = _terreno(dets, v, edificios, estructura, max([b["prof"] for b in fondos if b["prof"] < 400] + [0.0]))
     L = ter["limites"]
     e["limites"] = {"x0": L[0], "x1": L[1], "y0": L[2], "y1": L[3]}
-    e["exterior"] = {"terreno": ter, "edificios": edificios, "losas": _losas(dets, v)}
+    e["exterior"] = {"terreno": ter, "edificios": edificios, "losas": _losas(dets, v), "puentes": puentes, "fondos": fondos,
+                     "nublado": nublado}
     e["centro"] = [float(np.median([o["pos"][0] for o in objs] or [0])), min(tope * .5, 14.0), 1.5]
     return e
 
@@ -349,9 +373,16 @@ def _segmentos(y, v, mm, huecos):
 
 
 # ------------------------------------------------------------------ objetos sueltos
-def _objetos(dets, v: Vista, edificios) -> list[dict]:
-    """Coloca lo que hay suelto sobre el terreno (coches, plantas, rocas, postes...) y reparte los modelos."""
-    objs = []
+LEJOS_FICHA = 45.0      # m: a partir de aqui un objeto suelto es una ficha con su foto (ocupa pocos pixeles y solo se ve desde la camara)
+
+
+SUELO_FOTO = ("grava", "tierra", "agua")     # suelos con la propia foto como textura (ver escena._suelo_foto)
+
+
+def _objetos(dets, v: Vista, edificios, estructura=None, suelo_foto=None, lejos_ficha=LEJOS_FICHA) -> tuple[list[dict], list[tuple[dict, float]]]:
+    """Coloca lo que hay suelto sobre el terreno (coches, plantas, rocas, postes...) y reparte los modelos.
+    Los lejanos se devuelven aparte, con su distancia, para hacerlos fichas con la foto."""
+    objs, lejos = [], []
     muros = [y for b in edificios for y in b["volumenes"] if b["principal"] and y["cara"] == "frente"]
     for d in dets:
         o = d["obj"]
@@ -360,10 +391,18 @@ def _objetos(dets, v: Vista, edificios) -> list[dict]:
             continue
         m = geo.cargar_mascara(d["mascara"])
         q = v.Q[geo.erosionar(m, 2) & v.ok]
+        if estructura is not None:                     # un arbol visto a traves de una barandilla: esos puntos no son del arbol
+            q_ = v.Q[geo.erosionar(m & ~estructura, 2) & v.ok]
+            q = q_ if len(q_) >= max(12, .25 * len(q)) else q
         if len(q) < 12:
             continue
         x0, y0, x1, y1 = d["bbox"]
         yc = float(np.percentile(q[:, 1], 30))
+        if o["clase"] == "roca" and suelo_foto is not None and _piedra_pequena(d["bbox"], yc, v, suelo_foto):
+            continue                                  # la foto del suelo ya la muestra, a su tamano real
+        if o["clase"] != "extra" and (yc > lejos_ficha or _detras(m, estructura, d["bbox"])):
+            lejos.append((d, yc))
+            continue
         pie = v.al_suelo([(x0 + x1) / 2], [y1 - .5])[0]
         if o["clase"] != "coche" and 0 < pie[1] and abs(pie[1] - yc) < .3 * yc + .4:
             yc = float(pie[1])                         # se ve donde toca el suelo: manda ese pixel
@@ -381,7 +420,24 @@ def _objetos(dets, v: Vista, edificios) -> list[dict]:
     for o in objs:
         n[o["asset"]] = n.get(o["asset"], 0) + 1
         o["instancia"] = f"{o['asset']}_{n[o['asset']]}"
-    return objs
+    return objs, lejos
+
+
+def _piedra_pequena(bbox, y, v: Vista, suelo) -> bool:
+    """Una piedra de menos de 70 cm sobre grava o tierra: un canto mas del suelo."""
+    x0, _, x1, y1 = (int(a) for a in bbox)
+    w = (x1 - x0) * y / v.f
+    anillo = suelo[min(y1 + 3, suelo.shape[0] - 1), max(x0 - 5, 0):x1 + 5]
+    return bool(w < .7 and anillo.size and anillo.mean() > .5)
+
+
+def _detras(m, estructura, bbox) -> bool:
+    """Detras del puente: justo debajo de la mascara esta la estructura, no el suelo."""
+    if estructura is None:
+        return False
+    x0, _, x1, y1 = (int(a) for a in bbox)
+    debajo = estructura[min(y1 + 2, estructura.shape[0] - 1), x0:x1]
+    return bool(debajo.size and debajo.mean() > .6)
 
 
 def _planta(base, o, v, m, q, yc, p, ancho, alto, col):
@@ -401,6 +457,10 @@ def _planta(base, o, v, m, q, yc, p, ancho, alto, col):
         w = min(ancho, alto)
         return [{**base, "pos": [cx, yc + .12 * w, 0.0], "medidas": [w, w, alto * (1.1 if b["arr"] else 1)], "color": col,
                  "cobertura": float(m.sum() / max(m.any(1).sum() * m.any(0).sum(), 1))}]
+    relleno = float(m.sum() / max(m.any(1).sum() * m.any(0).sum(), 1))
+    if t in ("arbusto", "arbusto_flor", "seto") and relleno < .7 and alto >= 1.8:
+        t, base = "arbolillo", {**base, "tipo": "arbolillo", "plantilla": "arbol"}       # unos tallos finos con hojas: un arbol joven, no una bola
+        return [{**base, "pos": [float((p[0, 0] + p[1, 0]) / 2), yc, 0.0], "medidas": [ancho * .8, ancho * .8, alto], "color": col, "cobertura": relleno}]
     if t == "arbusto" and _hoja_fina(v.img, m):        # hojas largas y de pie (lavanda sin flor, agapantos...)
         t, base = "mata_fina", {**base, "tipo": "mata_fina", "plantilla": "mata"}
     # masas alargadas: varias plantas iguales en fila, con fondo
@@ -562,13 +622,17 @@ def _ejes(a, b, fino, centro, crece=.045):
     return np.array(l[:0:-1] + r)
 
 
-def _terreno(dets, v: Vista, edificios) -> dict:
-    """Malla del suelo con una clase (asfalto, cesped, tierra...) por celda, leida de la foto."""
+def _terreno(dets, v: Vista, edificios, estructura=None, alcance=0.0) -> dict:
+    """Malla del suelo con una clase (asfalto, cesped, tierra, agua...) por celda, leida de la foto.
+
+    `estructura`: pixeles de puentes y fondos lejanos, que no son suelo. `alcance`: el suelo llega al menos hasta ahi (un bosque detras)."""
     H, W = v.H, v.W
     mapa = np.full((H, W), -1)
     for d in sorted((d for d in dets if d["obj"]["tipo"] in SUELOS),
                     key=lambda d: d["puntuacion"] + (.3 if d["obj"]["tipo"] in ("bordillo", "acera", "sendero") else 0)):
         mapa[geo.cargar_mascara(d["mascara"])] = CLASES.index(SUELOS[d["obj"]["tipo"]])
+    if estructura is not None:
+        mapa[estructura] = -1
     bases = np.full((H, W), -1)                        # bajo una planta hay tierra; bajo un coche, asfalto
     for d in dets:
         if d["obj"]["clase"] in ("planta", "roca", "coche") and d["obj"]["tipo"] not in ("arbol",):
@@ -584,7 +648,7 @@ def _terreno(dets, v: Vista, edificios) -> dict:
     _, (iy, ix) = ndimage.distance_transform_edt(mapa < 0, sampling=(1.0, .35), return_indices=True)   # lo tapado se parece a lo que tiene a los lados
     lleno = mapa[iy, ix]
     vols = [y for b in edificios for y in b["volumenes"]]
-    lejos = max([y["plano"] + y["fondo"] for y in vols if y["cara"] == "frente"] + [45.0])
+    lejos = max([y["plano"] + y["fondo"] for y in vols if y["cara"] == "frente"] + [45.0, alcance - 30])
     lado = max([abs(y["plano"]) + 8 if y["cara"] != "frente" else max(abs(y["u0"]), abs(y["u1"])) for y in vols] + [30.0])
     X, Y = _ejes(-lado - 25, lado + 25, .05, 0.0), _ejes(-6.0, lejos + 40, .04, 2.5, .03)
     G = np.stack(np.meshgrid((X[1:] + X[:-1]) / 2, (Y[1:] + Y[:-1]) / 2, indexing="ij"), -1)
@@ -607,9 +671,172 @@ def _terreno(dets, v: Vista, edificios) -> dict:
     for i, n in enumerate(CLASES):
         s = (mapa == i) & (cota < .3)
         if s.sum() > 150:
-            colores[n] = mt.color_mascara(v.img, s, (25, 75))
+            colores[n] = _color_agua(v.img, s) if n == "agua" else mt.color_mascara(v.img, s, (25, 75))
     return {"x": X.round(3).tolist(), "y": Y.round(3).tolist(), "clase": C.astype(int).tolist(), "perfil": v.perfil.tolist(), "alza": alza.round(3).tolist(),
             "clases": CLASES, "colores": colores, "limites": [float(X[0]), float(X[-1]), float(Y[0]), float(Y[-1])]}
+
+
+# ------------------------------------------------------------------ puentes y fondos lejanos
+ANCHO_PUENTE, ALTO_BARANDILLA = 3.6, 1.1          # una pasarela; la vista de lado no muestra su anchura
+
+
+def _encajar(t, y, deg=2):
+    """Polinomio y(t) sin los puntos sueltos (MoGe tiene ruido en estructuras finas y rasantes)."""
+    quedan = np.ones(len(t), bool)
+    for _ in range(3):
+        c = np.polyfit(t[quedan], y[quedan], min(deg, max(0, quedan.sum() - 2)))
+        r = np.abs(np.polyval(c, t) - y)
+        quedan = r <= max(2.5 * np.median(r[quedan]) * 1.48, .05)
+    return c
+
+
+def _ajustar_arriba(t, z, deg=2):
+    """Como _encajar, para la cara inferior de la viga: pilas y cabezales solo cuelgan por debajo, asi que se descartan los puntos bajo la curva."""
+    quedan = np.ones(len(t), bool)
+    for _ in range(4):
+        c = np.polyfit(t[quedan], z[quedan], min(deg, max(0, quedan.sum() - 2)))
+        r = z - np.polyval(c, t)
+        nueva = r > -max(.25, .5 * np.median(np.abs(r[quedan])))
+        if nueva.sum() < max(6, .3 * len(t)) or (nueva == quedan).all():
+            break
+        quedan = nueva
+    return c
+
+
+def _puente(d, v: Vista, n: int) -> dict | None:
+    """Puente visto de lado: su borde cercano se mide columna a columna (barandilla arriba, viga abajo, pilas debajo)."""
+    m = geo.cargar_mascara(d["mascara"])
+    x0, _, x1, _ = (int(a) for a in d["bbox"])
+    paso = max(1, (x1 - x0) // 160)
+    cols = []
+    banda = np.zeros_like(m)
+    for u in range(x0, min(x1 + 1, v.W), paso):
+        filas = np.flatnonzero(m[:, u])
+        if len(filas) < 4:
+            continue
+        gaps = np.flatnonzero(np.diff(filas) > 2)
+        arr, aba = int(filas[0]), int(filas[gaps[0]] if len(gaps) else filas[-1])
+        if aba - arr < 3:
+            continue
+        q = v.Q[arr:aba + 1, u][v.ok[arr:aba + 1, u]]
+        if len(q) < 3:
+            continue
+        yc = float(np.median(q[:, 1]))
+        if not 1.0 < yc < 2000:
+            continue
+        p = rayo_plano([u, u, u], [arr, aba, (arr + aba) / 2], v.c, 1, yc)
+        banda[arr + (aba - arr) // 3:aba + 1, u] = True
+        bajo = float(rayo_plano([u], [int(filas[-1])], v.c, 1, yc)[0, 2])
+        cols.append((u, float(p[2, 0]), yc, float(p[0, 2]), float(p[1, 2]), bajo, int(filas[-1])))
+    if len(cols) < 8:
+        return None
+    A = np.array(cols, float)
+    xy = A[:, 1:3]
+    mid = np.median(xy, 0)
+    _, _, vt = np.linalg.svd(xy - mid)
+    e, nrm = vt[0], np.array([-vt[0][1], vt[0][0]])
+    t, s = (xy - mid) @ e, (xy - mid) @ nrm
+    cs, ct, cb, cu = _encajar(t, s), _encajar(t, A[:, 3]), _encajar(t, A[:, 4]), _ajustar_arriba(t, A[:, 4])
+    lo, hi = np.percentile(t, [1, 99])
+    N = int(np.clip((hi - lo) / 1.5, 12, 80))
+    T = np.linspace(lo, hi, N)
+    P = mid + T[:, None] * e + np.polyval(cs, T)[:, None] * nrm
+    tablero = np.polyval(ct, T) - ALTO_BARANDILLA
+    arriba = np.clip(np.polyval(cu, T), tablero - 3.0, tablero - .4)          # la viga sin lo que cuelga de ella
+    aba = np.clip(np.polyval(cb, T), arriba - 1.5, arriba)               # mas alta sobre las pilas, pero una pila no es viga
+    tan = np.gradient(P, axis=0)
+    hacia_dentro = np.stack([-tan[:, 1], tan[:, 0]], 1) / np.maximum(np.linalg.norm(tan, axis=1), 1e-6)[:, None]
+    cam = np.asarray(v.marco["t"])[:2]
+    hacia_dentro *= np.sign(((P - cam) * hacia_dentro).sum(1, keepdims=True) + 1e-9)      # alejandose de la camara
+    if np.median(arriba - v.z(P[:, 1])) < 1.2 or hi - lo < 6:
+        return None                                   # bajo o corto: un bordillo, una viga o un banco, no un puente
+    pilas, px_pilas = _pilas(A, m, v, T, mid, e, arriba, paso)
+    for p_ in pilas:
+        p_["cabezal_z1"] = round(min(p_["cabezal_z1"], float(aba[p_["i"]])), 2)
+        p_["cabezal_z0"] = round(min(p_["cabezal_z0"], p_["cabezal_z1"] - .4), 2)
+    color_viga = mt.color_mascara(v.img, banda & m & ~px_pilas) if (banda & m & ~px_pilas).sum() > 100 else [.45, .2, .12]
+    color_pilas = mt.color_mascara(v.img, px_pilas) if px_pilas.sum() > 60 else [.55, .55, .53]
+    return {"id": f"puente{n}", "mascara": d["mascara"], "eje": np.column_stack([P, tablero, aba]).round(3).tolist(), "hacia_dentro": hacia_dentro.round(4).tolist(),
+            "ancho": ANCHO_PUENTE, "barandilla": ALTO_BARANDILLA, "pilas": pilas, "color_viga": color_viga, "color_pilas": color_pilas}
+
+
+def _cresta(m, v: Vista, prof: float, n: int = 48) -> list[list[float]]:
+    """Borde superior de una mascara lejana, como (x, z) a su distancia: la cresta de una montana o de un bosque."""
+    cols = np.flatnonzero(m.any(0))
+    us = np.linspace(cols.min(), cols.max(), min(n, len(cols))).astype(int)
+    arr = np.array([np.argmax(m[:, u]) for u in us])
+    p = rayo_plano(us.astype(float), arr.astype(float), v.c, 1, prof)
+    z = ndimage.uniform_filter1d(np.maximum(p[:, 2], 1.0), 3, mode="nearest")
+    z[[0, -1]] = np.minimum(z[[0, -1]], .3 * z.max())     # los extremos bajan en vez de acabar en un corte
+    return np.column_stack([p[:, 0], z]).round(2).tolist()
+
+
+def _color_agua(img, m) -> list[float]:
+    """El agua refleja el cielo: su color propio esta en los pixeles mas saturados (turquesa glaciar, verde, marron)."""
+    p = img[geo.erosionar(m, 2)].astype(float) / 255
+    if len(p) < 50:
+        return mt.color_mascara(img, m)
+    s = p.max(1) - p.min(1)
+    return np.median(p[s >= np.percentile(s, 85)], 0).tolist()
+
+
+def _pilas(A, m, v: Vista, T, mid, e, aba, paso) -> tuple[list[dict], np.ndarray]:
+    """Lo que cuelga bajo la viga: tramos de columnas cuyo pixel mas bajo queda bien por debajo de la viga.
+    En cada tramo, las partes que llegan mas abajo son las columnas; el resto es el cabezal que las une."""
+    t = (A[:, 1:3] - mid) @ e
+    bajo = A[:, 5] < np.interp(t, T, aba) - .6
+    px = np.zeros_like(m)
+    pilas, tramo = [], []
+    for k in list(np.flatnonzero(bajo)) + [None]:
+        if k is not None and (not tramo or A[k, 0] - A[tramo[-1], 0] <= 3 * paso):
+            tramo.append(k)
+            continue
+        if len(tramo) >= 2:
+            r = A[tramo]
+            g = float(np.interp(np.median(t[tramo]), T, aba))
+            hondo = r[:, 5] < r[:, 5].min() + .4 * (g - r[:, 5].min())
+            columnas = []
+            for grp in np.split(np.arange(len(r)), np.flatnonzero(np.diff(hondo.astype(int)) != 0) + 1):
+                if not hondo[grp[0]]:
+                    continue
+                u0, u1, v1 = int(r[grp, 0].min()), int(r[grp, 0].max()) + paso, int(r[grp, 6].max())
+                v0 = int(v1 - .5 * (v1 - r[grp, 6].min()) - 10)
+                sub = np.zeros_like(m)
+                sub[max(v0, 0):v1, u0:u1] = m[max(v0, 0):v1, u0:u1]
+                q = v.Q[sub & v.ok]
+                y = float(np.median(q[:, 1])) if len(q) > 20 else float(np.median(r[grp, 2]))
+                a, b = rayo_plano([u0, u1], [(v0 + v1) / 2] * 2, v.c, 1, y)
+                z0 = float(min(rayo_plano([(u0 + u1) / 2], [v1], v.c, 1, y)[0, 2], v.z(y))) - .5
+                columnas.append({"xy": ((a[:2] + b[:2]) / 2).round(3).tolist(), "r": round(float(max(np.linalg.norm(b - a) / 2, .15)), 3), "z0": round(z0, 2)})
+                px[max(v0, 0):v1, u0:u1] |= m[max(v0, 0):v1, u0:u1]
+            if columnas:
+                i = int(np.abs(T - np.median(t[tramo])).argmin())
+                cabezal_z = float(np.median(r[~hondo, 5])) if (~hondo).sum() >= 2 else g - 1.0
+                pilas.append({"i": i, "columnas": columnas, "cabezal_z0": round(min(cabezal_z, g - .4), 2), "cabezal_z1": round(g, 2)})
+        tramo = [k] if k is not None else []
+    return pilas, px
+
+
+def _fondo(d, v: Vista, n: int, prof: float | None = None, relieve: bool = False) -> dict | None:
+    """Montana o bosque lejano: una ficha vertical a su distancia con la foto (solo tiene que verse bien desde la camara).
+    relieve=True: en vez de la foto, una cresta 3D sencilla con el borde superior de la mascara, para un material."""
+    m = geo.cargar_mascara(d["mascara"])
+    q = v.Q[geo.erosionar(m, 2) & v.ok]
+    if prof is None:
+        prof = float(np.clip(np.median(q[:, 1]) if len(q) > 50 else 800.0, 60, 1500))
+    x0, y0, x1, y1 = d["bbox"]
+    p = rayo_plano([x0 - 2, x1 + 2, x1 + 2, x0 - 2], [y0 - 2, y0 - 2, y1 + 2, y1 + 2], v.c, 1, prof)    # sup-izq, sup-der, inf-der, inf-izq
+    if not np.isfinite(p).all():
+        return None
+    b = {"id": f"lejos{n}", "tipo": d["obj"]["tipo"], "mascara": d["mascara"], "esquinas": p.round(2).tolist(), "prof": round(prof, 1)}
+    if relieve:
+        if (x1 - x0) < .12 * v.W:
+            return None                                   # un trozo suelto de montana: como cresta seria un pincho
+        if b["tipo"] == "montana":                       # mismo perfil desde la camara, pero lo bastante lejos para no ser un muro
+            prof = max(prof, 400.0)
+            b["prof"] = prof
+        b["cresta"], b["color"] = _cresta(m, v, prof), mt.color_mascara(v.img, m)
+    return b
 
 
 # ------------------------------------------------------------------ materiales
@@ -657,6 +884,8 @@ def materiales_objeto(o: dict, img, bib, destino) -> tuple[dict, dict]:
         par["hoja"] = float(np.clip(.06 * o["medidas"][2] ** .5, .03, .09))
     if o["plantilla"] == "arbol":
         par["densidad"] = float(np.clip(1.6 * o.get("cobertura", .5) - .45, .1, 1))
+    if o["tipo"] == "arbolillo":                     # tallos finos desde el suelo y pocas hojas
+        par["tronco"], par["densidad"] = .1, min(par["densidad"], .2)
     return mats, par
 
 

@@ -726,3 +726,18 @@ def test_un_tarro_es_de_revolucion_y_una_caja_no():
     assert objetos.es_de_revolucion(np.column_stack([np.cos(a), np.sin(a), z]))
     q = np.random.default_rng(1).uniform(-1, 1, (6000, 3))
     assert not objetos.es_de_revolucion(q)
+
+
+def test_los_armarios_del_juego_existen_en_el_catalogo():
+    assert all(analisis.CATALOGO[k]["plantilla"] == "armario" for k in comun.ARMARIOS)
+
+
+def test_texturas_foto_activa_por_defecto_y_la_linea_de_ordenes_la_apaga(monkeypatch, tmp_path):
+    from comun import cargar_config
+    assert cargar_config().get("texturas_foto") is True
+    visto = {}
+    monkeypatch.setattr(escena, "pendientes", lambda: [])
+    monkeypatch.setattr(escena, "cargar_config", lambda: visto.setdefault("cfg", cargar_config()))
+    monkeypatch.setattr(sys, "argv", ["escena.py", "--sin-texturas-foto"])
+    escena.main()
+    assert visto["cfg"]["texturas_foto"] is False

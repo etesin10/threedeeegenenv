@@ -165,6 +165,8 @@ if EXT:
     import exterior_bl
     exterior_bl.terreno(E, arq, MATS, CAJAS)
     exterior_bl.edificios(E, arq, poner, MATS, CAJAS)
+    exterior_bl.puentes(E, arq)
+    exterior_bl.fondos(E, arq, CAJAS)
 else:
     habitacion()
 

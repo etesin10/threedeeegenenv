@@ -175,6 +175,8 @@ class Cola:
         """Linea de comandos con la que se ejecuta el trabajo."""
         o = t["opciones"]
         r = [*self.lanzador, "--escena", t["nombre"], "--llm", o["llm"], "--revision", o["revision"], "--blender", o["blender"]]
+        if not o.get("texturas_foto", True):
+            r.append("--sin-texturas-foto")
         return r + (["--continuar"] if t["continuar"] else [])
 
     def _ejecutar(self, t: dict) -> None:

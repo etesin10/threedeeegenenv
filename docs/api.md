@@ -71,6 +71,7 @@ flowchart TD
 | `permitir_pago` | `true` para usar openai, claude, openrouter o gemini. Sin él, se rechazan |
 | `revision` | `nunca` (por defecto) o `pausas` |
 | `blender` | `auto` (por defecto), `mcp` o `headless` |
+| `texturas_foto` | `true` (por defecto): el agua, la grava, la tierra y las montañas, bosques y objetos lejanos salen de los píxeles de la propia foto; fieles desde su cámara, planos desde otros ángulos. `false`: materiales CC0 con los colores medidos y relieve 3D sencillo. `informe.json` guarda cuál se usó |
 
 ### Estados
 `en_cola` → `ejecutando` → `terminado`, `error` o `pausado`. Un trabajo en cola puede acabar en `cancelado`,

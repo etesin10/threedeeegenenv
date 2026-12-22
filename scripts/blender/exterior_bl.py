@@ -1,6 +1,7 @@
 """Terreno, edificios, sendero y cielo de las escenas de exterior. Lo usa montar_escena.py."""
 import math
 
+import bmesh
 import bpy
 import numpy as np
 from mathutils import Matrix, Vector
@@ -65,13 +66,27 @@ def terreno(E, arq, mats, cajas):
             continue
         us, inv = np.unique(f, return_inverse=True)
         esc = (mats.get(n) or {}).get("escala_m", 2.0)
-        o = _malla(f"suelo_{n}", V[us], inv.reshape(-1, 4), V[us][:, :2] / esc)
+        uv = V[us][:, :2] / esc
+        if (mats.get(n) or {}).get("uv_camara"):            # textura de la foto: cada vertice toma el pixel donde lo ve la camara
+            uv = _uv_camara(E, V[us])
+        o = _malla(f"suelo_{n}", V[us], inv.reshape(-1, 4), uv)
         for p in o.data.polygons:
             p.use_smooth = True
         arq(o, f"suelo_{n}", n)
     for i, l in enumerate(E["exterior"]["losas"]):
         c = [tuple(q) for q in l["contorno"]]
         arq(pl.losa(c, l["z"] - .04, l["z"] + .035, "losa", .008), f"losa_{i}", "losa")
+
+
+def _uv_camara(E, P):
+    """Puntos del mundo -> UV de la foto de referencia (como geometria.proyectar, con v hacia arriba)."""
+    R, t = np.array(E["marco"]["R"]), np.array(E["marco"]["t"])
+    c = (P - t) @ R
+    z = np.maximum(c[:, 2], 1e-3)
+    u = c[:, 0] / z * E["f"] / E["W"] + .5
+    v = c[:, 1] / z * E["f"] / E["H"] + .5
+    uv = np.column_stack([u, 1 - v])
+    return 1 - np.abs(np.mod(uv, 2) - 1)                   # fuera de la foto, en espejo: estirar los pixeles del borde queda peor
 
 
 def _local(y):
@@ -179,6 +194,115 @@ def _modulo(h, nom, arq, poner, M, G, cajas):
         o.visible_shadow = False
 
 
+def _solido(nombre, V, F, uv=None):
+    """Como _malla, con las normales hacia fuera."""
+    o = _malla(nombre, V, F, uv)
+    bm = bmesh.new()
+    bm.from_mesh(o.data)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.to_mesh(o.data)
+    bm.free()
+    return o
+
+
+def _barrido(nombre, filas):
+    """Secciones cerradas (mismo numero de puntos cada una) una tras otra a lo largo de un camino -> solido con tapas."""
+    R = np.asarray(filas, float)
+    n, k = R.shape[:2]
+    F = [(i * k + j, i * k + (j + 1) % k, (i + 1) * k + (j + 1) % k, (i + 1) * k + j) for i in range(n - 1) for j in range(k)]
+    F += [tuple(range(k))[::-1], tuple((n - 1) * k + j for j in range(k))]
+    s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(R[:, 0], axis=0), axis=1))])           # a lo largo del camino
+    c = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(R[0], axis=0), axis=1))])              # alrededor de la seccion
+    uv = np.stack(np.meshgrid(s, c, indexing="ij"), -1).reshape(-1, 2)
+    return _solido(nombre, R.reshape(-1, 3), F, uv)
+
+
+def _bloques(nombre, cajas):
+    """Muchas cajas orientadas en una malla. Cada una: centro, direccion (unitaria 2D), semimedidas (a lo largo, a lo ancho), z0, z1."""
+    V, F = [], []
+    for c, a, (ha, hc), z0, z1 in cajas:
+        a = np.asarray(a, float)
+        nrm = np.array([-a[1], a[0]])
+        base = len(V)
+        for z in (z0, z1):
+            for sa, sc in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+                p = np.asarray(c[:2], float) + sa * ha * a + sc * hc * nrm
+                V.append((p[0], p[1], z))
+        F += [(base, base + 3, base + 2, base + 1), (base + 4, base + 5, base + 6, base + 7)] + \
+             [(base + i, base + (i + 1) % 4, base + 4 + (i + 1) % 4, base + 4 + i) for i in range(4)]
+    return _solido(nombre, V, F)
+
+
+def _prisma(c, r, z0, z1, k=10):
+    """Vertices y caras de una columna redonda vertical."""
+    a = np.linspace(0, 2 * math.pi, k, endpoint=False)
+    V = [(c[0] + r * math.cos(x), c[1] + r * math.sin(x), z) for z in (z0, z1) for x in a]
+    F = [tuple(range(k))[::-1], tuple(range(k, 2 * k))] + [(i, (i + 1) % k, k + (i + 1) % k, k + i) for i in range(k)]
+    return V, F
+
+
+def puentes(E, arq):
+    """Puentes medidos en la foto: tablero, viga, barandillas con cables y pilas."""
+    for b in E["exterior"].get("puentes", []):
+        A, IN = np.array(b["eje"]), np.array(b["hacia_dentro"])
+        P, tablero, aba, w, R = A[:, :2], A[:, 2], A[:, 3], b["ancho"], b["barandilla"]
+        tan = np.gradient(P, axis=0)
+        tan /= np.maximum(np.linalg.norm(tan, axis=1), 1e-6)[:, None]
+
+        def filas(sec):
+            return [[(*(P[i] + s * IN[i]), z) for s, z in sec(i)] for i in range(len(P))]
+        nom = b["id"]
+        arq(_barrido(f"{nom}_tablero", filas(lambda i: [(0, tablero[i] - .25), (w, tablero[i] - .25), (w, tablero[i]), (0, tablero[i])])), f"{nom}_tablero", "puente_tablero")
+        arq(_barrido(f"{nom}_viga", filas(lambda i: [(-.06, aba[i]), (w + .06, aba[i]), (w + .06, tablero[i] - .25), (-.06, tablero[i] - .25)])),
+             f"{nom}_viga", "puente_viga")
+        for lado, s0 in (("cerca", .05), ("lejos", w - .05)):
+            arq(_barrido(f"{nom}_barandilla", filas(lambda i: [(s0 - .035, tablero[i] + R - .06), (s0 + .035, tablero[i] + R - .06), (s0 + .035, tablero[i] + R),
+                                                       (s0 - .035, tablero[i] + R)])), f"{nom}_barandilla_{lado}", "puente_barandilla")
+            for k in range(6):
+                h = .14 + k * (R - .24) / 5
+                arq(_barrido(f"{nom}_cable", filas(lambda i: [(s0 - .006, tablero[i] + h), (s0 + .006, tablero[i] + h), (s0 + .006, tablero[i] + h + .012),
+                                                            (s0 - .006, tablero[i] + h + .012)])), f"{nom}_cable_{lado}{k}", "puente_barandilla")
+            arc = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))])
+            postes = []
+            for L in np.arange(.5, arc[-1], 1.8):
+                i = min(int(np.searchsorted(arc, L)), len(P) - 1)
+                postes.append((P[i] + s0 * IN[i], tan[i], (.03, .03), tablero[i], tablero[i] + R))
+            arq(_bloques(f"{nom}_postes", postes), f"{nom}_postes_{lado}", "puente_barandilla")
+        V, F, cabezales = [], [], []
+        for p in b["pilas"]:                         # columnas medidas en la foto, unidas arriba por un cabezal bajo la viga
+            C = p["columnas"]
+            for c in C:
+                v, f = _prisma(c["xy"], c["r"], c["z0"], p["cabezal_z0"] + .05)
+                F += [tuple(x + len(V) for x in q) for q in f]
+                V += v
+            a, z = np.array(C[0]["xy"]), np.array(C[-1]["xy"])
+            d = z - a
+            L = float(np.linalg.norm(d))
+            along = d / L if L > .3 else IN[p["i"]]
+            cabezales.append(((a + z) / 2, along, (L / 2 + C[0]["r"] + .3, .5), p["cabezal_z0"], p["cabezal_z1"] + .05))
+        if V:
+            arq(_solido(f"{nom}_pilas", V, F), f"{nom}_pilas", "puente_pila")
+            arq(_bloques(f"{nom}_cabezales", cabezales), f"{nom}_cabezales", "puente_pila")
+
+
+def fondos(E, arq, cajas):
+    """Montanas y bosques lejanos: una ficha con la foto, que solo tiene que verse bien desde la camara."""
+    if cajas:
+        return
+    for b in E["exterior"].get("fondos", []):
+        if "cresta" in b:                               # relieve: del suelo a la cresta, inclinado hacia atras
+            R, y = np.array(b["cresta"]), b["prof"]
+            fondo = y + .25 * max(R[:, 1].max(), 10)
+            V = [(x, y, -1.0) for x, _ in R] + [(x, fondo, z) for x, z in R]
+            k = len(R)
+            F = [(i, i + 1, k + i + 1, k + i) for i in range(k - 1)]
+            arq(_solido(b["id"], V, F, [(x / 20, z / 20) for x, z in [(x, 0) for x, _ in R] + list(map(tuple, R))]), b["id"], f"relieve_{b['id']}")
+            continue
+        o = _malla(b["id"], b["esquinas"], [(3, 2, 1, 0)], [(0, 1), (1, 1), (1, 0), (0, 0)])
+        o = arq(o, b["id"], f"exterior_{b['id']}")
+        o.visible_shadow = False
+
+
 def cielo(S, ext, luz, col_luces):
     """HDRI de Poly Haven (sin su disco solar) + una luz de sol en la misma direccion."""
     w = bpy.data.worlds.new("mundo")
@@ -224,5 +348,7 @@ def cielo(S, ext, luz, col_luces):
     d = Vector((math.cos(az) * math.cos(el), math.sin(az) * math.cos(el), math.sin(el)))
     sol.rotation_euler = d.to_track_quat("Z", "Y").to_euler()
     sol.data.energy, sol.data.angle, sol.data.color = 3.5 * luz.get("sol", 1.0), .02, luz.get("color_ventana", [1, .95, .88])
+    if ext.get("nublado"):                         # cielo gris: el sol solo da una sombra suave y debil
+        sol.data.energy, sol.data.angle = sol.data.energy * .35, math.radians(40)
     col_luces.objects.link(sol)
     return luzb.inputs[1]

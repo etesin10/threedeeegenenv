@@ -60,7 +60,11 @@ El flujo decide solo si la foto es un exterior: lo dice el LLM o, sin él, el ci
 | Edificios lejanos | Un volumen sencillo con la foto de su fachada |
 | Árboles, arbustos, rocas, señales | Modelos propios (`scripts/blender/naturaleza.py`), en segundos. Pocos modelos repetidos a distinto tamaño |
 | Coches | Un modelo de TRELLIS.2 por tipo (turismo, SUV, pickup), en plata, y copias pintadas del color de cada coche |
-| Cielo y sol | HDRI CC0 de Poly Haven, con una luz de sol en la misma dirección |
+| Agua, grava, tierra desnuda | Parte del terreno. El agua, la grava y la tierra desnuda (no un parterre) llevan la propia foto, proyectada desde la cámara. Con `texturas_foto: false`, el agua es una superficie lisa algo rugosa del color de la foto y la grava y la tierra usan texturas CC0 |
+| Puentes | Medidos en la foto columna a columna: tablero, viga, barandilla con cables y pilas. De lado no se ve el ancho: se suponen 3,6 m |
+| Montañas, bosque lejano | Una ficha a su distancia con la propia foto: fiel desde la cámara, plana desde cualquier otro sitio. Con `texturas_foto: false`, un relieve 3D sencillo con su cresta, en color de roca o de bosque |
+| Objetos sueltos lejanos (a más de 45 m, o detrás de un puente) | También fichas con la foto; con `texturas_foto: false`, modelos 3D como los cercanos |
+| Cielo y sol | HDRI CC0 de Poly Haven, con una luz de sol en la misma dirección. Si el cielo de la foto es gris y luminoso, un HDRI nublado y un sol suave y débil |
 
 ### Memoria
 El LLM y ComfyUI no caben a la vez, así que el flujo los alterna. Al terminar vuelve a cargar en LM Studio lo que había.

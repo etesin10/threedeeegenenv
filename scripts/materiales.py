@@ -12,7 +12,7 @@ import requests
 from PIL import Image
 
 import geometria as geo
-from comun import D_LIB, guardar_json, leer_json, slug
+from comun import ARMARIOS, D_LIB, guardar_json, leer_json, slug
 
 CAB = {"User-Agent": "generador-escenas/1.0"}         # Poly Haven pide uno propio; sin datos personales
 API = "https://api.polyhaven.com"
@@ -332,7 +332,7 @@ def para_objeto(o: dict, img: np.ndarray, bib: Biblioteca, destino: Path, colore
         return exterior.materiales_objeto(o, img, bib, destino)
     m = geo.cargar_mascara(o["mascara"])
     c = color_mascara(img, m)
-    if o["tipo"].startswith("armario"):                # mismo juego, mismo color: las diferencias de la foto son luz
+    if o["tipo"] in ARMARIOS:                # mismo juego, mismo color: las diferencias de la foto son luz
         c = colores_escena.get("armario", c)
     desc, pl = o.get("descripcion", "").lower(), o["plantilla"]
     if pl in ("armario", "estanteria", "puerta"):

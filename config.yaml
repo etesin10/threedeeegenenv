@@ -72,6 +72,7 @@ llm:
         revisor: claude-opus-5-5
 
 revision: nunca                      # nunca | pausas (para en maqueta, objetos y escena)
+texturas_foto: true                  # false: nada sale de los pixeles de la foto (suelo, montanas y objetos lejanos): materiales CC0 y relieve 3D
 
 agente:
   max_rondas_revision: 2             # rondas de correccion tras el render final
