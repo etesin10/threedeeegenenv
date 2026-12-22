@@ -225,6 +225,14 @@ def build(scene: dict, loc: dict, out: Path, log=print, dem: Dem | None = None) 
     # a surface model: over forest it measures the canopy. The ground is lower; the trees go back on it as foliage
     canopy = float(loc.get("canopy_m", 12.0))
     Z = Z - canopy * ndimage.gaussian_filter(w[..., LAYERS.index("forest")], 3)
+    river = None
+    if loc.get("osm_water", True):                    # the map's river: a 30 m model blurs it into the banks
+        import osm
+        rings = osm.water(lat0, lon0, log=log)
+        if rings:
+            river = rasterize(rings, to_scene, xs, ys)
+            Z, level, w = carve(Z, w, river, step, float(loc.get("river_depth_m", 1.5)))
+            log(f"  terrain: river from OpenStreetMap, {river.sum() * step * step / 1e4:.0f} ha of water")
     out.mkdir(parents=True, exist_ok=True)
     lo, hi = float(Z.min()), float(Z.max())
     q = np.round((Z - lo) / max(hi - lo, 1e-3) * 65535).astype(np.uint16)
@@ -238,6 +246,13 @@ def build(scene: dict, loc: dict, out: Path, log=print, dem: Dem | None = None) 
                        "scale": [step * 100, step * 100, scale_z], "layers": list(LAYERS),
                        "note": "Y is flipped for Unreal (left-handed): the heightmap's first row is the far (+Y) edge"}}
     np.savez_compressed(out / "ground.npz", x=xs.astype(np.float32), y=ys.astype(np.float32), z=Z.astype(np.float32))
+    credits = [CREDIT]
+    if river is not None:
+        import osm
+        credits.append(osm.CREDIT)
+        V, F = water_mesh(river, level, xs, ys)
+        np.savez_compressed(out / "water.npz", v=V.astype(np.float32), f=F.astype(np.int32))
+    (out / "SOURCE.md").write_text("# Sources of this terrain\n\n" + "\n".join(f"- {c_}" for c_ in credits) + "\n", encoding="utf-8")
     keep_clear = [to_scene(*p) for p in loc.get("bridge_ends", [])]
     trees = forest(xs, ys, Z, w, slope, keep_clear, int(loc.get("max_trees", 200000)), float(loc.get("tree_spacing_m", 7.0)))
     np.save(out / "forest.npy", trees)
@@ -246,6 +261,9 @@ def build(scene: dict, loc: dict, out: Path, log=print, dem: Dem | None = None) 
                                      "instances": [[round(x * 100, 1), round(-y * 100, 1), round(z * 100, 1), round(r, 1), round(s, 3)] for x, y, z, r, s in trees.tolist()]})
     meta["forest"] = {"file": str(out / "forest.npy"), "count": len(trees)}
     meta["ground_file"] = str(out / "ground.npz")
+    meta["sources"] = credits
+    if river is not None:
+        meta["water_file"] = str(out / "water.npz")
     meta["bridge_ends_xy"] = [list(map(float, p)) for p in keep_clear]
     save_json(out / "terrain.json", meta)
     k = max(1, (verts - 1) // 400)                       # a coarse grid for Blender: 10 m cells
@@ -304,3 +322,67 @@ def forest(xs, ys, Z, w, slope, keep_clear, limit: int, spacing: float) -> np.nd
         X, Y, r, c = X[k], Y[k], r[k], c[k]
     z = ndimage.map_coordinates(Z, [r, c], order=1) - .3
     return np.column_stack([X, Y, z, rng.uniform(0, 360, len(X)), rng.uniform(.6, 1.35, len(X))]).astype(np.float32)
+
+
+def rasterize(rings, to_scene, xs, ys) -> np.ndarray:
+    """Water rings (lat, lon) -> boolean mask on the terrain grid (rows: y, columns: x). Holes (islands) are cut out."""
+    from PIL import ImageDraw
+    step = xs[1] - xs[0]
+    im = Image.new("L", (len(xs), len(ys)), 0)
+    dr = ImageDraw.Draw(im)
+    for hole in (False, True):
+        for ring, h in rings:
+            if h != hole or len(ring) < 3:
+                continue
+            P = np.array([to_scene(la, lo) for la, lo in ring])
+            dr.polygon([((x - xs[0]) / step, (y - ys[0]) / step) for x, y in P], fill=0 if hole else 1)
+    return np.asarray(im, bool)
+
+
+def carve(Z, w, river, step, depth):
+    """Water level from the model's heights inside the river (smoothed along it), a bed `depth` below with sloping banks,
+    and the layers: riverbed gravel under the water, no lakes the flat-ground guess made up near the river."""
+    m = river.astype(np.float32)
+    s = 60 / step                                     # 60 m: the level follows the valley, not the noise
+    num, den = ndimage.gaussian_filter(np.where(river, Z, 0), s), ndimage.gaussian_filter(m, s)
+    level = np.where(den > 1e-3, num / np.maximum(den, 1e-3), 0)
+    low = ndimage.grey_erosion(np.where(river, Z, 1e4), size=5)            # where the model is lower still, it rules
+    level = np.where(river, np.minimum(level, ndimage.gaussian_filter(np.where(low < 1e3, low, level), s / 3) + .3), level)
+    dist = ndimage.distance_transform_edt(river) * step
+    bed = level - np.minimum(depth, .25 + dist * .15)
+    near = ndimage.binary_dilation(river, iterations=3) & ~river            # the banks just above the water
+    Z = np.where(river, bed, np.where(near, np.maximum(Z, level + .4), Z))
+    w = w.copy()
+    wi, gi, fi = LAYERS.index("water"), LAYERS.index("gravel"), LAYERS.index("forest")
+    zone = ndimage.binary_dilation(river, iterations=int(300 / step))      # around the map's river, trust the map
+    w[..., wi] = np.where(zone, river.astype(np.float32), w[..., wi])
+    w[..., gi] = np.where(near, 1.0, w[..., gi])
+    w[..., fi] = np.where(river | near, 0, w[..., fi])
+    w = w / np.maximum(w.sum(-1, keepdims=True), 1e-6)
+    return Z, np.where(river, level, np.nan), w
+
+
+def water_mesh(river, level, xs, ys):
+    """The water surface: one quad per river cell at its level (slightly past the edges, so the banks close it)."""
+    m = ndimage.binary_dilation(river, iterations=1)
+    lv = np.where(np.isnan(level), np.nan, level)
+    filled = ndimage.grey_dilation(np.nan_to_num(lv, nan=-1e4), size=3)
+    lv = np.where(np.isnan(lv), filled, lv)
+    r, c = np.nonzero(m[:-1, :-1] & m[1:, 1:])
+    if not len(r):
+        return np.zeros((0, 3)), np.zeros((0, 4), int)
+    key = {}
+    V, F = [], []
+
+    def vid(i, j):
+        """Index of the grid vertex (i, j), added once."""
+        k = (i, j)
+        if k not in key:
+            key[k] = len(V)
+            V.append((xs[j], ys[i], lv[min(i, len(ys) - 1), min(j, len(xs) - 1)]))
+        return key[k]
+    for i, j in zip(r.tolist(), c.tolist()):
+        F.append((vid(i, j), vid(i, j + 1), vid(i + 1, j + 1), vid(i + 1, j)))
+    V = np.array(V, float)
+    V[:, 2] = np.where(V[:, 2] < -1e3, np.nanmedian(V[V[:, 2] > -1e3, 2]), V[:, 2])
+    return V, np.array(F, int)

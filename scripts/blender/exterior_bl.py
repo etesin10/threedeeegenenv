@@ -290,12 +290,18 @@ def terrain_dem(E, arch, mats, boxes):
         Cs.append(C)
         base += len(Vs[-1])
     V, F, C = np.vstack(Vs), np.vstack(Fs), np.concatenate(Cs)
+    wf = E["exterior"]["dem"].get("water_file")
+    if wf and Path(wf).exists():                      # the map's river: its own surface, over a gravel bed
+        W = np.load(wf)
+        if len(W["f"]):
+            o = _mesh("water_surface", W["v"], W["f"], W["v"][:, :2] / 20.0)
+            arch(o, "water_surface", "dem_water")
     for k, n in enumerate(DEM_LAYERS):
         f = F[C == k]
         if not len(f):
             continue
         us, inv = np.unique(f, return_inverse=True)
-        m = f"dem_{n}"
+        m = "dem_bed" if n == "water" and wf else f"dem_{n}"
         o = _mesh(f"terrain_{n}", V[us], inv.reshape(-1, 4), V[us][:, :2] / (mats.get(m) or {}).get("scale_m", 20.0))
         for p in o.data.polygons:
             p.use_smooth = True

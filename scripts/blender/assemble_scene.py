@@ -400,6 +400,15 @@ else:
         util.export([bpy.data.objects["conifer_ref"]], DST / "objects/conifer/SM_conifer.glb", DST / "objects/conifer/SM_conifer.fbx")
     # the room as a single asset with origin at (0,0,0), to place it in Unreal together with the objects
     copies = []
+    wat = [o for o in C_ARCH.objects if o.name.startswith("SM_arq_water_surface")]
+    if wat:                                          # the water stays even when a Landscape replaces the ground
+        (DST / "objects" / "water").mkdir(parents=True, exist_ok=True)
+        k = wat[0].copy()
+        k.data = wat[0].data.copy()
+        S.collection.objects.link(k)
+        k.name = k.data.name = "SM_water"
+        util.export([k], DST / "objects/water/SM_water.glb", DST / "objects/water/SM_water.fbx")
+        bpy.data.meshes.remove(k.data)
     terr = [o for o in C_ARCH.objects if o.name.startswith("SM_arq_terrain_")]
     if terr:                                         # kilometres of ground: an asset of its own (in Unreal, or a Landscape instead)
         copies = []
@@ -414,7 +423,7 @@ else:
         bpy.data.meshes.remove(t.data)
     copies = []
     for o in list(C_ARCH.objects):
-        if o.name.startswith("SM_arq_terrain_"):
+        if o.name.startswith(("SM_arq_terrain_", "SM_arq_water_surface")):
             continue
         k = o.copy()
         k.data = o.data.copy()

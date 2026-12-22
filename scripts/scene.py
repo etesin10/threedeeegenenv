@@ -569,7 +569,8 @@ def _exterior_materials(c: Ctx, e: dict, img) -> dict:
         M["bridge_deck"] = c.bib.family("boards", [.50, .48, .45], d)
         M["bridge_haunch"] = {"color": b.get("haunch_color", [.30, .15, .08]), "metal": .5, "rough": .7}     # weathering steel
     if x.get("dem"):                                  # the far ground: tiles for a large scale, in the usual colors of each layer
-        M["dem_water"] = {"color": [.13, .24, .24], "rough": .08}          # glacial green, not what the photo measured
+        M["dem_water"] = {"color": [.13, .24, .24], "rough": .05, "transmission": .5}     # glacial green, not what the photo measured
+        M["dem_bed"] = {"color": [.22, .21, .17], "rough": .9, "scale_m": 40.0}                # the riverbed under it
         # seen from hundreds of metres a tiled photo texture turns pale and repetitive: flat colors of the valley, rough
         for n, col_ in (("gravel", [.36, .34, .30]), ("grass", [.16, .21, .09]), ("forest", [.07, .10, .05]), ("rock", [.30, .29, .27])):
             M[f"dem_{n}"] = {"color": col_, "rough": .95, "scale_m": 40.0}
@@ -1002,6 +1003,10 @@ def layout_unreal(e: dict, root: Path) -> dict:
     ter = root / "objects" / "terrain" / "SM_terrain.glb"
     if ter.exists():                                   # the elevation model's ground: placed only if the level has no Landscape
         room.append({"name": "terrain", "asset": "SM_terrain", "kind": "terrain", "fbx": rel(ter.with_suffix(".fbx")), "glb": rel(ter),
+                     "position": [0.0, 0.0, 0.0], "rotation": {"pitch": 0.0, "yaw": 0.0, "roll": 0.0}, "scale": 1.0})
+    wat = root / "objects" / "water" / "SM_water.glb"
+    if wat.exists():                                   # the river's surface: always placed, also over a Landscape
+        room.append({"name": "water", "asset": "SM_water", "kind": "water", "fbx": rel(wat.with_suffix(".fbx")), "glb": rel(wat),
                      "position": [0.0, 0.0, 0.0], "rotation": {"pitch": 0.0, "yaw": 0.0, "roll": 0.0}, "scale": 1.0})
     dem = (e.get("exterior") or {}).get("dem") or {}
     extra = {}
