@@ -157,3 +157,56 @@ def test_la_viga_ignora_lo_que_cuelga_debajo():
     z = -.002 * t ** 2 + 2.0
     z[5:20] -= 3.0                                        # una pila y su cabezal, pegados a la viga en la mascara
     assert np.allclose(np.polyval(X._ajustar_arriba(t, z), t), -.002 * t ** 2 + 2.0, atol=.1)
+
+
+def test_steps_find_the_levels_of_a_stepped_girder_and_ignore_a_smooth_one():
+    z = np.concatenate([np.full(6, -2.0), np.full(8, -1.4), np.full(10, -.9), np.full(8, -1.4), np.full(6, -2.0)])
+    s = X._escalones(z + np.random.default_rng(0).normal(0, .03, len(z)))
+    assert s is not None and len(np.unique(np.round(s, 1))) == 3
+    assert X._escalones(np.linspace(-1.2, -1.0, 40)) is None
+
+
+class _VistaPlana:
+    marco = {"t": [0.0, 0.0, 1.7]}
+
+    def z(self, y):
+        return 0.0 * np.asarray(y)
+
+
+def test_known_bridge_takes_span_rise_and_depth_from_the_document():
+    P = np.column_stack([np.linspace(-20, 25, 30), np.full(30, 40.0)])
+    b = {"eje": np.column_stack([P, np.full(30, 4.0), np.full(30, 2.5)]).tolist(), "hacia_dentro": [[0, 1]] * 30, "ancho": 3.6,
+         "pilas": [], "barandilla": 1.1}
+    k = {"luz_m": 80, "flecha_luz": .05, "luz_canto": 65, "escalones_viga": 3}
+    r = X._puente_conocido(b, k, _VistaPlana())
+    A = np.array(r["eje"])
+    assert abs(np.linalg.norm(A[-1, :2] - A[0, :2]) - 80) < .5
+    assert abs((A[:, 2].max() - A[[0, -1], 2].max()) - 4.0) < .2          # rise = span / 20
+    mid = len(A) // 2
+    assert abs(A[mid, 2] - .25 - A[mid, 3] - 80 / 65) < .05                # canto en el centro = luz / 65
+    assert (A[0, 2] - A[0, 3]) > 1.8 * (A[mid, 2] - A[mid, 3])             # mas alta en los extremos
+    assert len(r["estribos"]) == 2 and r["pilas"] == []
+
+
+def test_terrain_frame_turns_the_scene_so_the_bridge_and_the_view_match_the_map():
+    import terreno
+    s = {"exterior": {"puentes": [{"eje": [[-10, 50, 0, 0], [10, 50, 0, 0]]}]}}      # el puente cruza la foto
+    f = terreno.marco(s, {"rumbo_deg": 90, "rumbo_vista_deg": 0})               # en realidad oeste-este, y la foto mira al norte
+    R = terreno._giro(f["angle"])
+    assert np.allclose(R @ [0, 1], [0, 1], atol=1e-6) and np.allclose(R @ [1, 0], [1, 0], atol=1e-6)
+    f = terreno.marco(s, {"rumbo_deg": 0, "rumbo_vista_deg": 90})              # norte-sur, la foto mira al este
+    assert np.allclose(terreno._giro(f["angle"]) @ [0, 1], [1, 0], atol=1e-6)
+
+
+def test_mapped_bridge_is_straight_level_and_symmetric_between_the_map_ends():
+    b = {"ancho": 3.6, "barandilla": 1.1, "eje": [[0, 0, 0, 0]], "hacia_dentro": [[0, 1]], "pilas": []}
+    k = {"luz_m": 80, "flecha_luz": .05, "luz_canto": 65, "escalones_viga": 3}
+    suelo = lambda x, y: np.where(np.asarray(x) < 45, -5.0, 1.0)            # una orilla mas baja que la otra
+    r = X.puente_mapa(b, k, [(0, 0), (90, 0)], suelo)
+    A, IN = np.array(r["eje"]), np.array(r["hacia_dentro"])
+    assert np.allclose(A[:, 1] + IN[:, 1] * 1.8, 0, atol=1e-6)             # centrado en la linea del mapa, recto
+    s0, s1 = r["apoyos"]
+    assert abs(A[s0, 2] - A[s1, 2]) < 1e-6                                  # los dos extremos de la luz a la misma altura
+    mid = (s0 + s1) // 2
+    assert abs(A[mid, 2] - A[s0, 2] - 4.0) < .2                             # rise = span / 20
+    assert A[s0, 3] > 1.0 and r["pilas"] == [] and len(r["estribos"]) == 2   # libre de la orilla mas alta, sin pilas en el rio

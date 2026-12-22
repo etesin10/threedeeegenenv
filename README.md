@@ -62,5 +62,7 @@ ni cuentas. También sirve Claude Code o Codex: todos leen `AGENTS.md`. [docs/op
 - **Modelos y recursos de terceros**: la MIT no los cubre; cada uno tiene su licencia. MoGe-2 figura como **no comercial** en la página de sus autores: lee [docs/modelos.md](docs/modelos.md#licencias) antes de
   usar los resultados en algo comercial.
 - **Texturas y cielo**: [Poly Haven](https://polyhaven.com) (CC0).
+- **Terreno de lugares reales**: Copernicus DEM GLO-30 (uso libre con atribución) y contornos de agua de OpenStreetMap
+  (© colaboradores de OpenStreetMap, [ODbL](https://www.openstreetmap.org/copyright)); créditos en `terreno\SOURCE.md` de cada escena.
 - Ideas de flujo (cámara igualada, maqueta gris, ruta por objeto, instancias, pausas) inspiradas en
   [sensei-environment-workflow](https://github.com/UnrealSensei/sensei-environment-workflow) (MIT); no se copió código ni texto.

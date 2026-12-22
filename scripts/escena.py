@@ -201,7 +201,28 @@ def _medir_exterior(c: Ctx, an: dict) -> dict:
     c.comfy.free_memory()
     dets = exterior.repartir(dets, an["objetos"])
     img = c.img()
-    e = exterior.construir(P, vision.focal_px(P), dets, c.cfg, img, c.log)
+    conocido = c.entrada / "puente.json"                 # las medidas publicadas de un puente real mandan sobre lo que mide una foto
+    cfg = {**c.cfg, "params_puente": leer_json(conocido)} if conocido.exists() else c.cfg
+    e = exterior.construir(P, vision.focal_px(P), dets, cfg, img, c.log)
+    if (c.entrada / "ubicacion.json").exists():          # un lugar real: suelo real de kilometros alrededor, de un modelo de elevacion
+        import terreno
+        loc = leer_json(c.entrada / "ubicacion.json")
+        x = e["exterior"]
+        x["dem"] = terreno.construir(e, loc, c.salida / "terreno", c.log)
+        # un nivel para un juego, no una imagen: suelo real en todas partes, sin recortes de la foto (fichas, suelo proyectado,
+        # fachadas), y lo que queda de la foto se apoya en el suelo real
+        suelo = terreno.suelo_en(x["dem"])
+        x["juego"], x["fondos"], x["edificios"], x["losas"] = True, [], [], []
+        ends = x["dem"].get("extremos_puente_xy")
+        if ends and len(ends) == 2 and x.get("puentes"):
+            x["puentes"] = [exterior.puente_mapa(x["puentes"][0], cfg.get("params_puente") or {}, ends, suelo)]
+            c.log(f"  puente: del mapa, {x['puentes'][0]['conocido']['largo_tablero_m']} m, orillas a {x['puentes'][0]['conocido']['orillas_m']} m")
+            A = np.array(x["puentes"][0]["eje"])
+            w_ = x["puentes"][0]["ancho"] / 2 * np.array(x["puentes"][0]["hacia_dentro"][0])
+            terreno.terraplen(x["dem"], c.salida / "terreno", [(*(A[i, :2] + w_), A[i, 2] - .3) for i in (0, -1)], c.log)
+            suelo = terreno.suelo_en(x["dem"])
+        for o in e["objetos"]:
+            o["pos"][2] = float(suelo(o["pos"][0], o["pos"][1]))
     e["camara"], e["nombre"], e["render"] = geo.matriz_camara_blender(e["marco"]), c.nombre, c.cfg["render"]
     cielo = np.zeros(img.shape[:2], bool)
     for d in dets:
@@ -544,7 +565,20 @@ def _materiales_exterior(c: Ctx, e: dict, img) -> dict:
     for b in x.get("puentes", []):                 # madera y hormigon CC0 con los colores de la foto
         M["puente_viga"] = c.bib.familia("madera", b["color_viga"], d)
         M["puente_pila"] = c.bib.familia("hormigon", b.get("color_pilas", [.55, .55, .53]), d)
-        M["puente_tablero"] = {"color": [.55, .53, .50], "rug": .85}
+        M["puente_tablero"] = c.bib.familia("tablas", [.50, .48, .45], d)
+        M["puente_cartela"] = {"color": b.get("color_cartela", [.30, .15, .08]), "metal": .5, "rug": .7}     # acero corten
+    if x.get("dem"):                                  # el suelo lejano: texturas para gran escala, con los colores habituales de cada capa
+        M["dem_agua"] = {"color": [.13, .24, .24], "rug": .05, "transmision": .5}     # verde glaciar, no lo que midio la foto
+        # texturas CC0 de Poly Haven por capa (nunca recortes de la propia foto: es suelo de kilometros), tenidas con los
+        # colores habituales de un valle de las Rocosas, con una repeticion lo bastante grande para no notarse desde el puente
+        own, c.bib.propias = c.bib.propias, {}
+        try:
+            for n, fam, col_, rep in (("grava", "grava", [.40, .38, .34], 4.0), ("hierba", "cesped", [.25, .31, .15], 6.0),
+                                      ("bosque", "tierra", [.20, .18, .13], 5.0), ("roca", "roca", [.34, .33, .31], 10.0),
+                                      ("lecho", "grava", [.28, .26, .22], 4.0)):          # lecho: el fondo del rio bajo el agua
+                M[f"dem_{n}"] = {**c.bib.familia(fam, col_, d), "escala_m": rep, "rug": .95}
+        finally:
+            c.bib.propias = own
         M["puente_barandilla"] = {"color": [.62, .63, .65], "metal": 1.0, "rug": .35}
     for b in x.get("fondos", []):              # lejos: la propia foto, con luz propia como la vista por una ventana
         if "cresta" in b:                           # sin pixeles de la foto: roca o bosque con el color medido
@@ -971,13 +1005,32 @@ def layout_unreal(e: dict, raiz: Path) -> dict:
     arq = raiz / "objetos" / "arquitectura" / "SM_arquitectura.glb"
     hab = [{"nombre": "arquitectura", "asset": "SM_arquitectura", "tipo": "arquitectura", "fbx": rel(arq.with_suffix(".fbx")), "glb": rel(arq),
             "posicion": [0.0, 0.0, 0.0], "rotacion": {"pitch": 0.0, "yaw": 0.0, "roll": 0.0}, "escala": 1.0}] if arq.exists() else []
+    ter = raiz / "objetos" / "terreno" / "SM_terreno.glb"
+    if ter.exists():                                   # el suelo del modelo de elevacion: solo si el nivel no tiene Landscape
+        hab.append({"nombre": "terreno", "asset": "SM_terreno", "tipo": "terreno", "fbx": rel(ter.with_suffix(".fbx")), "glb": rel(ter),
+                     "posicion": [0.0, 0.0, 0.0], "rotacion": {"pitch": 0.0, "yaw": 0.0, "roll": 0.0}, "escala": 1.0})
+    wat = raiz / "objetos" / "agua" / "SM_agua.glb"
+    if wat.exists():                                   # la superficie del rio: siempre, tambien sobre un Landscape
+        hab.append({"nombre": "agua", "asset": "SM_agua", "tipo": "agua", "fbx": rel(wat.with_suffix(".fbx")), "glb": rel(wat),
+                     "posicion": [0.0, 0.0, 0.0], "rotacion": {"pitch": 0.0, "yaw": 0.0, "roll": 0.0}, "escala": 1.0})
+    dem = (e.get("exterior") or {}).get("dem") or {}
+    extra = {}
+    if dem:
+        t = raiz / "terreno"
+        extra["landscape"] = {**dem["unreal"], "heightmap": "terreno/heightmap.png", "mapas_capas": {n: f"terreno/capa_{n}.png" for n in dem["unreal"]["capas"]},
+                              "verts": dem["verts"], "fuente": dem["fuente"]}
+        if (t / "follaje.json").exists():
+            sp = [n for n in leer_json(t / "follaje.json").get("especies", []) if (raiz / f"objetos/conifera_{n}/SM_conifera_{n}.glb").exists()]
+            if sp:
+                extra["follaje"] = {"archivo": "terreno/follaje.json",
+                                    "meshes": [{"asset": f"SM_conifera_{n}", "glb": f"objetos/conifera_{n}/SM_conifera_{n}.glb"} for n in sp]}
     return {"unidades": "cm", "ejes": "Unreal: X=x, Y=-y, Z=z (mano izquierda); yaw en grados", "nombre": e["nombre"],
             "habitacion": {k: round(v * 100 * (-1 if k[0] == "y" else 1), 1) for k, v in e["limites"].items()} | {"techo": e["techo"] * 100},
             "objetos": hab + [{"nombre": o["instancia"], "asset": f"SM_{o['asset']}", "tipo": o["tipo"], "fbx": rel(o.get("fbx")), "glb": rel(o.get("glb")),
                          "posicion": [round(o["pos"][0] * 100, 2), round(-o["pos"][1] * 100, 2), round(o["pos"][2] * 100, 2)],
                          "rotacion": {"pitch": 0.0, "yaw": round(float(-np.degrees(o["giro"])), 2), "roll": 0.0}, "escala": [round(x, 4) for x in o["escala3"]] if o.get("escala3") else round(o.get("escala", 1.0), 4),
                          "medidas_cm": [round(x * 100, 1) for x in o["medidas"]]} for o in e["objetos"]],
-            "exterior": bool(e.get("exterior")), "luces": luces_unreal(e),
+            "exterior": bool(e.get("exterior")), "luces": luces_unreal(e), **extra,
             "camara": {"posicion": [round(cam[0, 3] * 100, 2), round(-cam[1, 3] * 100, 2), round(cam[2, 3] * 100, 2)],
                        "rotacion": {"pitch": round(float(np.degrees(np.arcsin(frente[2]))), 2),
                                     "yaw": round(float(np.degrees(np.arctan2(-frente[1], frente[0]))), 2), "roll": 0.0},

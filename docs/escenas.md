@@ -66,6 +66,30 @@ El flujo decide solo si la foto es un exterior: lo dice el LLM o, sin él, el ci
 | Objetos sueltos lejanos (a más de 45 m, o detrás de un puente) | También fichas con la foto; con `texturas_foto: false`, modelos 3D como los cercanos |
 | Cielo y sol | HDRI CC0 de Poly Haven, con una luz de sol en la misma dirección. Si el cielo de la foto es gris y luminoso, un HDRI nublado y un sol suave y débil |
 
+### Lugares reales: un nivel de juego (`ubicacion.json`)
+Si la carpeta de la escena trae un `ubicacion.json`, la escena pasa a ser un nivel para un juego en vez de una copia de la foto:
+
+```jsonc
+{"lat": 51.17317, "lon": -115.57441,             // el lugar (para un puente: su centro)
+ "rumbo_deg": 52.1, "rumbo_vista_deg": 14,       // opcional: dirección del puente y hacia dónde mira la foto, desde el norte
+ "hito": {"lat": 51.229, "lon": -115.563, "x_frac": 0.825},   // opcional, lo mejor: una cumbre de la foto y dónde está a lo ancho (0..1)
+ "extremos_puente": [[51.17292, -115.57492], [51.17342, -115.57390]], // opcional: los dos extremos del puente en el mapa
+ "lado_m": 12000}                                // opcional: lado del cuadrado de terreno
+```
+
+| Parte | Cómo se hace |
+|---|---|
+| Suelo | Copernicus DEM GLO-30 de kilómetros alrededor (se baja una vez a `library\dem`), quitando la altura de las copas del bosque. Todo el detalle en 450 m, una rejilla gruesa más allá |
+| Río | Contorno de OpenStreetMap (API oficial, guardado en `library\osm`): el cauce se excava 1,5 m en el modelo, con una superficie de agua `SM_agua` y un lecho de grava |
+| Capas | Agua, grava, hierba, bosque y roca según altura, pendiente y el mapa, con texturas CC0 de Poly Haven repetibles por capa |
+| Bosque | Coníferas instanciadas (pícea, abeto, pino) donde está la capa de bosque. En Unreal: instancias jerárquicas, un componente por especie y km², LOD automáticos |
+| Puente | Con `extremos_puente`: recto entre los extremos del mapa, nivelado de lado a lado, arco simétrico, estribos sobre el suelo real y terraplenes. Un `puente.json` junto a la foto da las medidas publicadas (luz, flecha, canto de la viga, cartelas...) |
+| Foto | Solo da el estilo. Ni fichas con la foto, ni suelo proyectado, ni fachadas en el nivel, el .blend, el GLB/FBX o Unreal |
+
+La salida trae `terreno\` (`heightmap.png` de 16 bit, `capa_*.png`, `follaje.json`, `terreno.json`, `SOURCE.md` con los créditos) y
+`objetos\terreno`, `objetos\agua`, `objetos\conifera_<especie>`. Para revisar el nivel desde otros ángulos:
+`blender -b salida\<nombre>\escena.blend -P scripts\blender\vistas.py -- <carpeta de salida absoluta> 48` escribe `vistas\hoja_contactos.png`.
+
 ### Memoria
 El LLM y ComfyUI no caben a la vez, así que el flujo los alterna. Al terminar vuelve a cargar en LM Studio lo que había.
 No lances dos escenas a la vez.
@@ -134,6 +158,10 @@ Para verlo en directo: abre Blender, deja la escena de arranque y pulsa Connect 
 
 Importa cada malla una vez en `/Game/Escenas/<nombre>`, coloca las instancias y crea la cámara. Repetirlo sustituye los actores anteriores.
 En los exteriores añade sol y cielo, y en los interiores las lámparas encendidas; el resto de la luz la pones tú.
+
+Con `ubicacion.json` el suelo entra como `SM_terreno` y el bosque como follaje. Para un Landscape de verdad: *Landscape mode > Import from File*
+con `terreno\heightmap.png` y la posición y escala que imprime el script, capas de `terreno\capa_*.png`; llámalo `Landscape_<nombre>`
+y vuelve a ejecutar el script, y `SM_terreno` se queda fuera.
 
 ## Limitaciones
 - Una sola foto: lo que no se ve se inventa o queda vacío (detrás de la cámara, el otro lado de los muebles).

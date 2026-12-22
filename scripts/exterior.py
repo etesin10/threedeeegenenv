@@ -158,7 +158,7 @@ def construir(P: np.ndarray, f: float, dets: list[dict], cfg: dict, img: np.ndar
     estorbos = union(*[t for t, x in VOCABULARIO.items() if x[2] in ("coche", "planta", "roca", "poste")])
     huecos = [d for d in dets if d["obj"]["clase"] == "hueco"]
     edificios = [b for i, d in enumerate(eds[:6]) if (b := _edificio(d, v, huecos, estorbos, principal=i == 0, n=i))]
-    puentes = [b for i, d in enumerate(d for d in dets if d["obj"]["clase"] == "puente") if (b := _puente(d, v, i))]
+    puentes = [b for i, d in enumerate(d for d in dets if d["obj"]["clase"] == "puente") if (b := _puente(d, v, i, cfg.get("params_puente")))]
     estructura = union(*[t for t, x in VOCABULARIO.items() if x[2] == "lejos"])    # un "puente" que no se sostiene como tal vuelve a ser suelo
     for b in puentes:
         estructura |= geo.cargar_mascara(b["mascara"])
@@ -703,7 +703,7 @@ def _ajustar_arriba(t, z, deg=2):
     return c
 
 
-def _puente(d, v: Vista, n: int) -> dict | None:
+def _puente(d, v: Vista, n: int, conocido: dict | None = None) -> dict | None:
     """Puente visto de lado: su borde cercano se mide columna a columna (barandilla arriba, viga abajo, pilas debajo)."""
     m = geo.cargar_mascara(d["mascara"])
     x0, _, x1, _ = (int(a) for a in d["bbox"])
@@ -756,8 +756,150 @@ def _puente(d, v: Vista, n: int) -> dict | None:
         p_["cabezal_z0"] = round(min(p_["cabezal_z0"], p_["cabezal_z1"] - .4), 2)
     color_viga = mt.color_mascara(v.img, banda & m & ~px_pilas) if (banda & m & ~px_pilas).sum() > 100 else [.45, .2, .12]
     color_pilas = mt.color_mascara(v.img, px_pilas) if px_pilas.sum() > 60 else [.55, .55, .53]
-    return {"id": f"puente{n}", "mascara": d["mascara"], "eje": np.column_stack([P, tablero, aba]).round(3).tolist(), "hacia_dentro": hacia_dentro.round(4).tolist(),
-            "ancho": ANCHO_PUENTE, "barandilla": ALTO_BARANDILLA, "pilas": pilas, "color_viga": color_viga, "color_pilas": color_pilas}
+    order = np.argsort(t)
+    raw = np.clip(np.interp(T, t[order], ndimage.median_filter(A[order, 4], 3, mode="nearest")), arriba - 1.5, arriba)
+    intrados = _escalones(raw)
+    if intrados is not None:
+        bottom = intrados                                # una viga de madera laminada que se hace mas alta a escalones sobre las pilas
+    ends = [{"xy": P[i].round(3).tolist(), "out": (-tan[i] / max(np.linalg.norm(tan[i]), 1e-6) * (1 if i == 0 else -1)).round(4).tolist(),
+             "suelo": round(float(v.z(P[i, 1])), 2)} for i in (0, len(P) - 1)]
+    b = {"id": f"puente{n}", "mascara": d["mascara"], "eje": np.column_stack([P, tablero, bottom]).round(3).tolist(), "hacia_dentro": hacia_dentro.round(4).tolist(),
+         "ancho": ANCHO_PUENTE, "barandilla": ALTO_BARANDILLA, "pilas": pilas, "color_viga": color_viga, "color_pilas": color_pilas,
+         "escalonada": intrados is not None, "ends": ends}
+    return _puente_conocido(b, conocido, v) if conocido else b
+
+
+def _puente_conocido(b: dict, k: dict, v: Vista) -> dict:
+    """Rehace un puente medido con las medidas publicadas (puente.json junto a la foto).
+
+    La foto sigue dando donde esta, su direccion y el extremo cercano; el documento da la forma:
+    luz, flecha del arco, canto y escalones de la viga, anchura, estribos. Lo que no venga en el archivo se queda como se midio."""
+    A, IN = np.array(b["eje"]), np.array(b["hacia_dentro"])
+    P0 = A[:, :2]
+    cam = np.asarray(v.marco["t"])[:2]
+    near = 0 if np.linalg.norm(P0[0] - cam) <= np.linalg.norm(P0[-1] - cam) else len(P0) - 1    # MoGe acierta mas cerca de la camara
+    far = len(P0) - 1 - near
+    sup = sorted(p["i"] for p in b["pilas"])          # con una luz libre, lo que lo sostiene en las orillas son los estribos
+    conservada = None
+    if sup and abs(sup[0 if near == 0 else -1] - near) < .2 * len(P0):
+        near = sup[0 if near == 0 else -1]
+        conservada = next(p for p in b["pilas"] if p["i"] == near)     # visto de cerca: sus columnas y cabezal medidos se quedan
+    if len(sup) >= 2:
+        far = sup[-1] if near == sup[0] else sup[0]
+    d = P0[far] - P0[near]
+    medido = float(np.linalg.norm(d))
+    d /= max(medido, 1e-6)
+    if k.get("direccion_xy"):                          # dada (por un mapa): el mismo sentido, desde el extremo cercano
+        g = np.asarray(k["direccion_xy"], float)
+        g /= np.linalg.norm(g)
+        d = g if g @ d >= 0 else -g
+    span = float(k.get("luz_m", medido))
+    start, z_end = P0[near].copy(), float(A[near, 2])
+    if k.get("direccion_xy") and far != near:
+        # la foto acierta en donde se ve cada extremo (sus rayos) y el mapa en direccion y largo: se deslizan los dos extremos
+        # por sus rayos (la profundidad es lo que falla con una sola foto) hasta quedar a `span` en esa direccion
+        r1, r2 = P0[near] - cam, P0[far] - cam
+        try:
+            t1, t2 = np.linalg.solve(np.column_stack([-r1, r2]), span * d)
+        except np.linalg.LinAlgError:
+            t1 = t2 = -1
+        if .4 < t1 < 2.5 and .4 < t2 < 2.5:
+            zc = float(v.marco["t"][2])
+            start, z_end = cam + t1 * r1, zc + t1 * (z_end - zc)
+            if conservada is not None:
+                sh = start - P0[near]
+                conservada = {**conservada, "columnas": [{**c_, "xy": (np.asarray(c_["xy"]) + sh).round(3).tolist()} for c_ in conservada["columnas"]]}
+            b["correccion_prof"] = [round(float(t1), 3), round(float(t2), 3)]
+    N = int(np.clip(span / 1.5, 16, 90))
+    s = np.linspace(0, 1, N)
+    a = start + (s * span)[:, None] * d if k.get("plan", "recta") == "recta" else start + (P0[far] - P0[near]) * (s * span / medido)[:, None]
+    rise = span * float(k.get("flecha_luz", 0)) if k.get("flecha_luz") else float(np.ptp(A[:, 2]))
+    tablero = z_end + 4 * rise * s * (1 - s)                               # un arco parabolico rebajado
+    depth_mid = span / float(k["luz_canto"]) if k.get("luz_canto") else float(np.median(A[:, 2] - A[:, 3]))
+    depth_end = depth_mid * float(k.get("factor_canto_extremo", 2.2))
+    steps = int(k.get("escalones_viga", 0))
+    u = 1 - np.abs(2 * s - 1)                                           # 0 en los extremos, 1 en el centro del vano
+    ahusado = depth_end + (depth_mid - depth_end) * np.clip(u / .6, 0, 1)   # mas alta en los estribos
+    if steps:
+        q = np.ceil(np.clip(u / .6, 0, 1) * steps) / steps            # canto constante entre escalones
+        ahusado = depth_end + (depth_mid - depth_end) * q
+    espesor = float(k.get("espesor_tablero_m", .25))
+    bottom = tablero - espesor - ahusado
+    # pasado el estribo cercano la foto aun muestra tablero (el acceso, fuera de la luz medida): sigue, con el canto del extremo
+    back = float(np.linalg.norm(P0[0 if near < len(P0) / 2 else -1] - P0[near]))
+    back = float(k.get("acceso_m", back))
+    nb = int(round(back / 1.5)) if back > 1.0 else 0
+    ia, ib = nb, nb + N - 1                                             # las muestras de los estribos
+    if nb:
+        t_ = np.linspace(back, 0, nb + 1)[:-1]
+        a = np.vstack([start - t_[:, None] * d, a])
+        tablero = np.concatenate([z_end - .02 * t_, tablero])
+        bottom = np.concatenate([z_end - .02 * t_ - espesor - depth_end, bottom])
+        s = np.concatenate([-t_ / span, s])
+    if near > len(P0) / 2:                                              # se mantiene el orden de la foto a lo largo del puente
+        a, s, tablero, bottom = a[::-1], s[::-1], tablero[::-1], bottom[::-1]
+        ia, ib = len(a) - 1 - ib, len(a) - 1 - ia
+    tan = np.gradient(a, axis=0)
+    hacia_dentro = np.stack([-tan[:, 1], tan[:, 0]], 1) / np.maximum(np.linalg.norm(tan, axis=1), 1e-6)[:, None]
+    hacia_dentro *= np.sign(((a - cam) * hacia_dentro).sum(1, keepdims=True) + 1e-9)
+    w = float(k.get("ancho_m", b["ancho"]))
+    estr, cartelas = [], []
+    pilas = []
+    for i, otra in ((ia, ib), (ib, ia)):
+        if conservada is not None and i == (ib if near > len(P0) / 2 else ia):
+            p_ = {**conservada, "i": int(i)}
+            p_["cabezal_z1"] = round(min(p_["cabezal_z1"], float(bottom[i])), 2)
+            p_["cabezal_z0"] = round(min(p_["cabezal_z0"], p_["cabezal_z1"] - .4), 2)
+            pilas.append(p_)
+            continue
+        out = (a[i] - a[otra]) / max(np.linalg.norm(a[i] - a[otra]), 1e-6)
+        g = float(v.z(a[i, 1]))
+        top = float(bottom[i])
+        cap = k.get("estribo", {})
+        L, H = float(cap.get("largo_m", 4.0)), float(cap.get("alto_m", 1.6))
+        centre = a[i] + hacia_dentro[i] * w / 2 + out * L * .1
+        z1 = min(top - float(k.get("alto_cartela_m", 1.2)), g + H)
+        estr.append({"xy": centre.round(3).tolist(), "along": hacia_dentro[i].round(4).tolist(), "half": [w / 2 + .6, L / 2], "z0": round(g - 1.0, 2), "z1": round(z1, 2),
+                     "pilotes": [{"xy": (centre + hacia_dentro[i] * o).round(3).tolist(), "r": float(cap.get("radio_pilote_m", .45)), "z0": round(g - 2.0, 2)}
+                               for o in (-w / 4, w / 4)] if z1 - g > 2.5 else []})
+        hl = float(k.get("largo_cartela_m", 6.0))
+        arc = np.linalg.norm(a - a[i], axis=1)
+        inner = [j for j in range(len(a)) if (j - i) * (otra - i) > 0 and arc[j] <= hl] or [i]
+        j = max(inner, key=lambda j: arc[j])
+        cartelas.append({"i0": min(i, j), "i1": max(i, j), "fin": i, "z0": round(z1, 2)})
+    N = len(a)
+    b.update(eje=np.column_stack([a, tablero, bottom]).round(3).tolist(), hacia_dentro=hacia_dentro.round(4).tolist(), ancho=w, pilas=pilas, estribos=estr,
+             cartelas=cartelas, vigas=float(k.get("ancho_viga_m", .7)), arriostrado=bool(k.get("arriostrado", True)),
+             inclinacion_barandilla_deg=float(k.get("inclinacion_barandilla_deg", 0)), pasamanos=k.get("pasamanos", "acero"), escalonada=bool(steps),
+             conocido={"fuente": k.get("fuente", "puente.json"), "luz_m": span, "luz_medida_m": round(medido, 1), "flecha_m": round(rise, 2)},
+             ends=[{"xy": a[i].round(3).tolist(), "suelo": round(float(v.z(a[i, 1])), 2)} for i in (0, N - 1)], apoyos=[ia, ib])
+    if k.get("color_cartela"):
+        b["color_cartela"] = k["color_cartela"]
+    return b
+
+
+def _escalones(z, tol=.18, min_len=2):
+    """Ajuste a trozos constantes de la cara inferior de la viga: los escalones de una viga de madera.
+    None si la cara inferior es lisa (uno o dos niveles) o ruidosa (demasiados)."""
+    segs, cur = [], [0]
+    for i in range(1, len(z)):
+        if abs(z[i] - np.median(z[cur])) <= tol:
+            cur.append(i)
+        else:
+            segs.append(cur)
+            cur = [i]
+    segs.append(cur)
+    merged = []
+    for s in segs:                                     # un salto de una sola muestra es ruido: se une al nivel anterior
+        if merged and len(s) < min_len:
+            merged[-1] += s
+        else:
+            merged.append(s)
+    out = np.concatenate([np.full(len(s), np.median(z[s])) for s in merged])
+    levels = len(merged)
+    if levels < 3 or levels > len(z) / 3 or np.ptp(out) < .3:
+        return None
+    return out
 
 
 def _cresta(m, v: Vista, prof: float, n: int = 48) -> list[list[float]]:
@@ -895,3 +1037,86 @@ def escalar_instancias(e: dict, modelos: dict[str, list[float]]) -> None:
         b = modelos.get(o["asset"])
         if b and o["ruta"] == "plantilla":
             o["escala3"] = [float(np.clip(x / max(y, 1e-3), .2, 5)) for x, y in zip(o["medidas"], b)]
+
+
+def puente_mapa(b: dict, k: dict, ends, suelo) -> dict:
+    """El puente como lo dan el mapa y el documento, para un nivel de juego: recto entre sus dos extremos del mapa,
+    nivelado de lado a lado, con arco simetrico, la luz centrada entre las orillas, estribos sobre el suelo real (`suelo(x, y)`)
+    y accesos que bajan a la orilla donde el tablero del mapa es mas largo que la luz. De la foto solo queda el estilo."""
+    E0, E1 = np.asarray(ends[0], float), np.asarray(ends[1], float)
+    L = float(np.linalg.norm(E1 - E0))
+    d = (E1 - E0) / L
+    span = min(float(k.get("luz_m", L)), L)
+    m = (E0 + E1) / 2
+    A0, A1 = m - d * span / 2, m + d * span / 2
+    w = float(k.get("ancho_m", b["ancho"]))
+    n_ = np.array([-d[1], d[0]])
+
+    def bank(p, out):
+        """Suelo justo tierra adentro de un estribo."""
+        q = np.array([p + out * x for x in (2.0, 4.0, 6.0, 8.0)])
+        return float(np.median(suelo(q[:, 0], q[:, 1])))
+    b0, b1 = bank(A0, -d), bank(A1, d)
+    rise = span * float(k.get("flecha_luz", .05))
+    depth_mid = span / float(k.get("luz_canto", 65))
+    depth_end = depth_mid * float(k.get("factor_canto_extremo", 2.2))
+    espesor = float(k.get("espesor_tablero_m", .25))
+    deck_end = max(b0, b1) + depth_end + espesor + float(k.get("bearing_m", .5))     # los dos extremos a la misma altura: el arco es simetrico
+    N = int(np.clip(span / 1.5, 16, 90))
+    s = np.linspace(0, 1, N)
+    a = A0 + (s * span)[:, None] * d
+    tablero = deck_end + 4 * rise * s * (1 - s)
+    u = 1 - np.abs(2 * s - 1)
+    steps = int(k.get("escalones_viga", 0))
+    q = np.ceil(np.clip(u / .6, 0, 1) * steps) / steps if steps else np.clip(u / .6, 0, 1)
+    bottom = tablero - espesor - (depth_end + (depth_mid - depth_end) * q)
+    ia, ib = 0, N - 1
+    pre, post = [], []                                 # accesos: del estribo a la orilla, con viga baja
+    for E, A, sgn, bk in ((E0, A0, -1, b0), (E1, A1, 1, b1)):
+        La = float(np.linalg.norm(E - A))
+        if La < 1.5:
+            continue
+        nb = max(2, int(La / 1.5))
+        for j in range(1, nb + 1):
+            f = j / nb
+            p = A + sgn * d * La * f
+            dk = deck_end - float(k.get("pendiente_acceso", .05)) * La * f      # transitable: el suelo sube a su encuentro (terraplen)
+            (pre if sgn < 0 else post).append((p, dk, dk - espesor - .7))
+    pre = pre[::-1]
+    if pre:
+        a = np.vstack([[p for p, _, _ in pre], a])
+        tablero = np.concatenate([[x for _, x, _ in pre], tablero])
+        bottom = np.concatenate([[x for _, _, x in pre], bottom])
+        ia, ib = len(pre), len(pre) + N - 1
+    if post:
+        a = np.vstack([a, [p for p, _, _ in post]])
+        tablero = np.concatenate([tablero, [x for _, x, _ in post]])
+        bottom = np.concatenate([bottom, [x for _, _, x in post]])
+    a = a - n_ * w / 2                                  # el eje es el borde cercano: la linea del mapa es el centro
+    hacia_dentro = np.tile(n_, (len(a), 1))
+    cap = k.get("estribo", {})
+    Lc, H = float(cap.get("largo_m", 4.0)), float(cap.get("alto_m", 1.6))
+    estr, cartelas = [], []
+    for i, otra, bk in ((ia, ib, b0), (ib, ia, b1)):
+        out = (a[i] - a[otra]) / np.linalg.norm(a[i] - a[otra])
+        centre = a[i] + n_ * w / 2 + out * Lc * .1
+        g = float(suelo(centre[0], centre[1]))
+        z1 = max(min(float(bottom[i]) - float(k.get("alto_cartela_m", 1.2)), g + H), g + .3)
+        estr.append({"xy": centre.round(3).tolist(), "along": n_.round(4).tolist(), "half": [w / 2 + .6, Lc / 2], "z0": round(g - 1.5, 2),
+                     "z1": round(z1, 2), "pilotes": [{"xy": (centre + n_ * o).round(3).tolist(), "r": float(cap.get("radio_pilote_m", .45)),
+                                                     "z0": round(g - 3.0, 2)} for o in (-w / 4, w / 4)] if z1 - g > 2.5 else []})
+        hl = float(k.get("largo_cartela_m", 6.0))
+        arc = np.linalg.norm(a - a[i], axis=1)
+        inner = [j for j in range(len(a)) if (j - i) * (otra - i) > 0 and arc[j] <= hl] or [i]
+        cartelas.append({"i0": min(i, max(inner, key=lambda j: arc[j])), "i1": max(i, max(inner, key=lambda j: arc[j])), "fin": i, "z0": round(z1, 2)})
+    b = {**b}
+    b.update(eje=np.column_stack([a, tablero, bottom]).round(3).tolist(), hacia_dentro=hacia_dentro.round(4).tolist(), width=w, pilas=[], estribos=estr,
+             cartelas=cartelas, vigas=float(k.get("ancho_viga_m", .7)), arriostrado=bool(k.get("arriostrado", True)),
+             inclinacion_barandilla_deg=float(k.get("inclinacion_barandilla_deg", 0)), pasamanos=k.get("pasamanos", "acero"), escalonada=bool(steps), apoyos=[ia, ib],
+             conocido={"fuente": "map (OpenStreetMap) + puente.json", "luz_m": span, "largo_tablero_m": round(L, 1), "flecha_m": round(rise, 2),
+                    "orillas_m": [round(b0, 2), round(b1, 2)]},
+             ends=[{"xy": a[i].round(3).tolist(), "suelo": round(float(suelo(a[i, 0], a[i, 1])), 2)} for i in (0, len(a) - 1)])
+    b.pop("correccion_prof", None)
+    if k.get("color_cartela"):
+        b["color_cartela"] = k["color_cartela"]
+    return b

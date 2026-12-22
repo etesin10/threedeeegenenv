@@ -169,7 +169,7 @@ def corregir(c, e: dict, r: dict, primera: bool) -> bool:
             if k.startswith("exterior") and m:          # lo que brilla fuera: se ajusta la emision, sin compensar la exposicion
                 q = np.log(np.clip(v["foto"], 2e-3, .55) / np.maximum(v["render"], 2e-3)) - g   # por debajo del blanco, o se pierde el paisaje
                 m["emision"] = float(np.clip(m.get("emision", 1) * np.exp(np.clip(q.mean() + .2 * g, -1, .5)), .05, 6))
-            elif k not in ("vidrio", "interior_ed"):
+            elif k not in ("vidrio", "interior_ed") and not k.startswith("dem_"):   # el suelo real no esta donde lo muestra la foto
                 f = _factor(q)
                 if np.abs(f - 1).max() >= .03:
                     _escalar(c, m, f, c.salida / "objetos" / "arquitectura" / "texturas")

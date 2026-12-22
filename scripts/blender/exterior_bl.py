@@ -1,5 +1,6 @@
 """Terreno, edificios, sendero y cielo de las escenas de exterior. Lo usa montar_escena.py."""
 import math
+from pathlib import Path
 
 import bmesh
 import bpy
@@ -256,6 +257,189 @@ def _prisma(c, r, z0, z1, k=10):
     return V, F
 
 
+CAPAS_DEM = ("agua", "grava", "hierba", "bosque", "roca")
+
+
+def terreno_dem(E, arq, mats, boxes):
+    """El suelo de kilometros alrededor, del modelo de elevacion; bajo el terreno de la propia foto se hunde para no estorbar."""
+    g = (E["exterior"].get("dem") or {}).get("rejilla")
+    if not g or boxes:
+        return
+    X, Y, Z, L = np.array(g["x"]), np.array(g["y"]), np.array(g["z"], float), np.array(g["capa"])
+    lim = E.get("limites") or {}
+    if lim and not E["exterior"].get("juego"):        # el terreno cercano viene de la foto: el suelo del modelo queda por debajo
+        inside = (X[None, :] > lim["x0"] - 5) & (X[None, :] < lim["x1"] + 5) & (Y[:, None] > lim["y0"] - 5) & (Y[:, None] < lim["y1"] + 5)
+        Z = np.where(inside, np.minimum(Z - 2.0, -.6), Z)
+    fina = E["exterior"]["dem"].get("fina")
+    parts = [(X, Y, Z, L)] + ([(np.array(fina["x"]), np.array(fina["y"]), np.array(fina["z"], float), np.array(fina["capa"]))] if fina else [])
+    Vs, Fs, Cs, base = [], [], [], 0
+    for j, (x_, y_, z_, l_) in enumerate(parts):
+        GX, GY = np.meshgrid(x_, y_)                  # rows: Y, columns: X
+        nx = len(x_)
+        I = np.arange(len(y_) - 1)[:, None] * nx + np.arange(nx - 1)[None]
+        F = np.stack([I, I + 1, I + nx + 1, I + nx], -1).reshape(-1, 4)
+        C = l_[:-1, :-1].reshape(-1)
+        if j == 0 and fina:                           # la rejilla gruesa deja un hueco donde va la fina
+            fx, fy = (fina["x"][0], fina["x"][-1]), (fina["y"][0], fina["y"][-1])
+            cx = (GX.reshape(-1)[F[:, 0]] + GX.reshape(-1)[F[:, 2]]) / 2
+            cy = (GY.reshape(-1)[F[:, 0]] + GY.reshape(-1)[F[:, 2]]) / 2
+            out = ~((cx > fx[0] + 15) & (cx < fx[1] - 15) & (cy > fy[0] + 15) & (cy < fy[1] - 15))
+            F, C = F[out], C[out]
+        Vs.append(np.stack([GX, GY, z_], -1).reshape(-1, 3))
+        Fs.append(F + base)
+        Cs.append(C)
+        base += len(Vs[-1])
+    V, F, C = np.vstack(Vs), np.vstack(Fs), np.concatenate(Cs)
+    wf = E["exterior"]["dem"].get("archivo_agua")
+    if wf and Path(wf).exists():                      # el rio del mapa: su propia superficie, sobre un lecho de grava
+        W = np.load(wf)
+        if len(W["f"]):
+            o = _malla("superficie_agua", W["v"], W["f"], W["v"][:, :2] / 20.0)
+            arq(o, "superficie_agua", "dem_agua")
+    for k, n in enumerate(CAPAS_DEM):
+        f = F[C == k]
+        if not len(f):
+            continue
+        us, inv = np.unique(f, return_inverse=True)
+        m = "dem_lecho" if n == "agua" and wf else f"dem_{n}"
+        o = _malla(f"terreno_{n}", V[us], inv.reshape(-1, 4), V[us][:, :2] / (mats.get(m) or {}).get("escala_m", 20.0))
+        for p in o.data.polygons:
+            p.use_smooth = True
+        arq(o, f"terreno_{n}", m)
+
+
+CONIFERAS = {                                         # especies de las Rocosas: altura (m), arranque de copa, radio de copa / H, verticilos, color
+    "picea": (24.0, .10, .20, 11, (.040, .075, .050)),        # picea de Engelmann: cono alto y estrecho hasta el suelo
+    "abeto": (18.0, .06, .24, 9, (.045, .090, .045)),            # abeto subalpino: aguja densa
+    "pino": (22.0, .50, .14, 6, (.075, .100, .040)),           # pino contorta: tronco desnudo, copa corta
+}
+
+
+def _conifera(name, kind):
+    """Una conifera para un juego, con la base en el origen: tronco y verticilos caidos de ramas dentadas (silueta de
+    estrella, no un cono liso), unos 600 triangulos. Unreal hace los LOD bajos al importar."""
+    import bmesh
+    H, c0, rr, n, _ = CONIFERAS[kind]
+    rng = np.random.default_rng(len(kind))
+    me = bpy.data.meshes.new(name)
+    bm = bmesh.new()
+    bmesh.ops.create_cone(bm, cap_ends=True, segments=7, radius1=H * .018, radius2=H * .006, depth=H * .96,
+                          matrix=Matrix.Translation((0, 0, H * .48)))
+    for f in bm.faces:
+        f.material_index = 1
+    for k in range(n):                               # del verticilo de abajo hacia arriba: abajo mas anchos, mas bajos y mas caidos
+        f = k / max(n - 1, 1)
+        z_top = H * (c0 + (1 - c0) * (f + 1 / n) * .98)
+        R = H * rr * (1 - f) ** .9 + H * .02
+        drop = R * (.75 - .25 * f)
+        m = 10 if R > 1.5 else 7
+        a0 = rng.uniform(0, 6.283)
+        top = bm.verts.new((0, 0, z_top))
+        ring, inner = [], []
+        for i in range(m * 2):
+            a = a0 + i * math.pi / m
+            r = R * (1.0 if i % 2 == 0 else .62) * rng.uniform(.85, 1.1)     # puntas de las ramas y huecos entre ellas
+            ring.append(bm.verts.new((r * math.cos(a), r * math.sin(a), z_top - drop * (1.0 if i % 2 == 0 else .8) + rng.uniform(-.1, .1) * R)))
+            inner.append(bm.verts.new((r * .35 * math.cos(a), r * .35 * math.sin(a), z_top - drop * .55)))
+        for i in range(m * 2):
+            j = (i + 1) % (m * 2)
+            bm.faces.new((top, ring[i], ring[j]))
+            bm.faces.new((ring[j], ring[i], inner[i], inner[j]))
+    bm.normal_update()
+    bm.to_mesh(me)
+    bm.free()
+    for p in me.polygons:
+        p.use_smooth = True
+    return bpy.data.objects.new(name, me)
+
+
+def bosque(E, mats, col):
+    """Los arboles de la capa de bosque del modelo de elevacion, como instancias (nodos de geometria): baratos de renderizar
+    por cientos de miles. Tres especies, una por arbol (columna 5 de bosque.npy). Unreal recibe las mismas instancias como
+    follaje (terreno/follaje.json)."""
+    f = ((E["exterior"].get("dem") or {}).get("bosque") or {}).get("archivo")
+    if not f or not Path(f).exists():
+        return None
+    T = np.load(f)
+    bark = bpy.data.materials.get("conifera_corteza") or bpy.data.materials.new("conifera_corteza")
+    bark.use_nodes = True
+    bark.node_tree.nodes.get("Principled BSDF").inputs["Base Color"].default_value = (.12, .08, .05, 1)
+    variantes = bpy.data.collections.new("variantes_conifera")
+    col.children.link(variantes)
+    for kind, (*_, c) in CONIFERAS.items():
+        tree = _conifera(f"conifera_{kind}", kind)
+        m = bpy.data.materials.new(f"conifer_leaves_{kind}")
+        m.use_nodes = True
+        bs = m.node_tree.nodes.get("Principled BSDF")
+        bs.inputs["Base Color"].default_value = (*c, 1)
+        bs.inputs["Roughness"].default_value = .85
+        tree.data.materials.append(m)
+        tree.data.materials.append(bark)
+        variantes.objects.link(tree)
+    variantes.hide_render = True
+    me = bpy.data.meshes.new("bosque_puntos")
+    me.from_pydata([tuple(map(float, p)) for p in T[:, :3]], [], [])
+    var = T[:, 5] if T.shape[1] > 5 else np.arange(len(T)) % len(CONIFERAS)
+    for n, v in (("yaw", np.radians(T[:, 3])), ("medidas", T[:, 4]), ("variante", var)):
+        a = me.attributes.new(n, "FLOAT", "POINT")
+        a.data.foreach_set("value", v.astype(np.float32))
+    o = bpy.data.objects.new("bosque", me)
+    col.objects.link(o)
+    ng = bpy.data.node_groups.new("bosque_instancias", "GeometryNodeTree")
+    ng.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+    ng.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    N, L = ng.nodes, ng.links
+    gi, go = N.new("NodeGroupInput"), N.new("NodeGroupOutput")
+    inst, info = N.new("GeometryNodeInstanceOnPoints"), N.new("GeometryNodeCollectionInfo")
+    info.inputs["Collection"].default_value = variantes
+    info.inputs["Separate Children"].default_value = True
+    info.inputs["Reset Children"].default_value = True
+    inst.inputs["Pick Instance"].default_value = True
+    attrs = {}
+    for n in ("yaw", "medidas", "variante"):
+        a = N.new("GeometryNodeInputNamedAttribute")
+        a.data_type = "FLOAT"
+        a.inputs["Name"].default_value = n
+        attrs[n] = a
+    rot, e2r = N.new("ShaderNodeCombineXYZ"), N.new("FunctionNodeEulerToRotation")
+    L.new(gi.outputs[0], inst.inputs["Points"])
+    L.new(info.outputs[0], inst.inputs["Instance"])
+    L.new(attrs["variante"].outputs["Attribute"], inst.inputs["Instance Index"])
+    L.new(attrs["yaw"].outputs["Attribute"], rot.inputs["Z"])
+    L.new(rot.outputs[0], e2r.inputs[0])
+    L.new(e2r.outputs[0], inst.inputs["Rotation"])
+    L.new(attrs["medidas"].outputs["Attribute"], inst.inputs["Scale"])
+    L.new(inst.outputs[0], go.inputs[0])
+    mod = o.modifiers.new("bosque", "NODES")
+    mod.node_group = ng
+    return o
+
+
+def _escalonado(P, IN, tablero, bottom):
+    """Muestras a lo largo del puente, con una repetida donde la cara inferior cambia de nivel, para que el escalon sea una cara vertical."""
+    out = []
+    for i in range(len(P)):
+        out.append((P[i], IN[i], tablero[i], bottom[i]))
+        if i + 1 < len(P) and abs(bottom[i + 1] - bottom[i]) > .05:
+            m, mi, md = (P[i] + P[i + 1]) / 2, (IN[i] + IN[i + 1]) / 2, (tablero[i] + tablero[i + 1]) / 2
+            out += [(m, mi, md, bottom[i]), (m, mi, md, bottom[i + 1])]
+    return out
+
+
+def _inclinados(name, postes):
+    """Postes desde puntos (base, arriba), seccion cuadrada `r`: una barandilla inclinada hacia fuera."""
+    V, F = [], []
+    for p0, p1, r in postes:
+        p0, p1 = np.asarray(p0, float), np.asarray(p1, float)
+        base = len(V)
+        for c in (p0, p1):
+            for dx, dy in ((-r, -r), (r, -r), (r, r), (-r, r)):
+                V.append((c[0] + dx, c[1] + dy, c[2]))
+        F += [(base, base + 3, base + 2, base + 1), (base + 4, base + 5, base + 6, base + 7)] + \
+             [(base + i, base + (i + 1) % 4, base + 4 + (i + 1) % 4, base + 4 + i) for i in range(4)]
+    return _solido(name, V, F)
+
+
 def puentes(E, arq):
     """Puentes medidos en la foto: tablero, viga, barandillas con cables y pilas."""
     for b in E["exterior"].get("puentes", []):
@@ -263,26 +447,48 @@ def puentes(E, arq):
         P, tablero, aba, w, R = A[:, :2], A[:, 2], A[:, 3], b["ancho"], b["barandilla"]
         tan = np.gradient(P, axis=0)
         tan /= np.maximum(np.linalg.norm(tan, axis=1), 1e-6)[:, None]
+        S = _escalonado(P, IN, tablero, aba)
 
-        def filas(sec):
-            return [[(*(P[i] + s * IN[i]), z) for s, z in sec(i)] for i in range(len(P))]
+        def filas(sec, samples=None):
+            """Secciones a lo largo del puente (o de las muestras dadas)."""
+            if samples is None:
+                return [[(*(P[i] + s * IN[i]), z) for s, z in sec(i)] for i in range(len(P))]
+            return [[(*(p + s * n), z) for s, z in sec(dk, bt)] for p, n, dk, bt in samples]
         nom = b["id"]
         arq(_barrido(f"{nom}_tablero", filas(lambda i: [(0, tablero[i] - .25), (w, tablero[i] - .25), (w, tablero[i]), (0, tablero[i])])), f"{nom}_tablero", "puente_tablero")
-        arq(_barrido(f"{nom}_viga", filas(lambda i: [(-.06, aba[i]), (w + .06, aba[i]), (w + .06, tablero[i] - .25), (-.06, tablero[i] - .25)])),
-             f"{nom}_viga", "puente_viga")
-        for lado, s0 in (("cerca", .05), ("lejos", w - .05)):
-            arq(_barrido(f"{nom}_barandilla", filas(lambda i: [(s0 - .035, tablero[i] + R - .06), (s0 + .035, tablero[i] + R - .06), (s0 + .035, tablero[i] + R),
-                                                       (s0 - .035, tablero[i] + R)])), f"{nom}_barandilla_{lado}", "puente_barandilla")
+        gw = b.get("vigas")
+        spans = [(-.06, w + .06)] if not gw else [(-.06, gw), (w - gw, w + .06)]       # una viga maciza, o una pareja bajo los bordes del tablero
+        for k, (g0, g1) in enumerate(spans):
+            arq(_barrido(f"{nom}_viga{k}", filas(lambda dk, bt: [(g0, bt), (g1, bt), (g1, dk - .25), (g0, dk - .25)], S)), f"{nom}_viga{k}", "puente_viga")
+        if gw and b.get("arriostrado"):
+            arc = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))])
+            riostras = []
+            for L in np.arange(2.0, arc[-1] - 2.0, 4.0):
+                i, j = (min(int(np.searchsorted(arc, x)), len(P) - 1) for x in (L, L + 4.0))
+                a0, a1 = P[i] + gw * IN[i], P[j] + (w - gw) * IN[j]
+                for p0, p1 in ((a0, a1), (P[i] + (w - gw) * IN[i], P[j] + gw * IN[j])):
+                    d = p1 - p0
+                    z = (tablero[i] + tablero[j]) / 2 - .25
+                    riostras.append(((p0 + p1) / 2, d / np.linalg.norm(d), (np.linalg.norm(d) / 2, .05), z - .35, z - .2))
+            arq(_bloques(f"{nom}_arriostrado", riostras), f"{nom}_arriostrado", "puente_cartela")
+        lean = math.radians(b.get("inclinacion_barandilla_deg", 0))
+        top_mat = "puente_viga" if b.get("pasamanos") == "madera" else "puente_barandilla"
+        for side, s0, out in (("cerca", .05, -1), ("lejos", w - .05, 1)):
+            def at(h, s0=s0, out=out):
+                """Posicion transversal de la barandilla a la altura h."""
+                return s0 + out * math.tan(lean) * h            # los postes se inclinan hacia fuera: el pasamanos y los cables tambien
+            arq(_barrido(f"{nom}_barandilla", filas(lambda i: [(at(R) - .06, tablero[i] + R - .07), (at(R) + .06, tablero[i] + R - .07), (at(R) + .06, tablero[i] + R),
+                                                       (at(R) - .06, tablero[i] + R)])), f"{nom}_barandilla_{side}", top_mat)
             for k in range(6):
                 h = .14 + k * (R - .24) / 5
-                arq(_barrido(f"{nom}_cable", filas(lambda i: [(s0 - .006, tablero[i] + h), (s0 + .006, tablero[i] + h), (s0 + .006, tablero[i] + h + .012),
-                                                            (s0 - .006, tablero[i] + h + .012)])), f"{nom}_cable_{lado}{k}", "puente_barandilla")
+                arq(_barrido(f"{nom}_cable", filas(lambda i: [(at(h) - .006, tablero[i] + h), (at(h) + .006, tablero[i] + h), (at(h) + .006, tablero[i] + h + .012),
+                                                            (at(h) - .006, tablero[i] + h + .012)])), f"{nom}_cable_{side}{k}", "puente_barandilla")
             arc = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))])
             postes = []
             for L in np.arange(.5, arc[-1], 1.8):
                 i = min(int(np.searchsorted(arc, L)), len(P) - 1)
-                postes.append((P[i] + s0 * IN[i], tan[i], (.03, .03), tablero[i], tablero[i] + R))
-            arq(_bloques(f"{nom}_postes", postes), f"{nom}_postes_{lado}", "puente_barandilla")
+                postes.append(((*(P[i] + s0 * IN[i]), tablero[i]), (*(P[i] + at(R - .07) * IN[i]), tablero[i] + R - .07), .03))
+            arq(_inclinados(f"{nom}_postes", postes), f"{nom}_postes_{side}", "puente_barandilla")
         V, F, cabezales = [], [], []
         for p in b["pilas"]:                         # columnas medidas en la foto, unidas arriba por un cabezal bajo la viga
             C = p["columnas"]
@@ -295,9 +501,31 @@ def puentes(E, arq):
             L = float(np.linalg.norm(d))
             along = d / L if L > .3 else IN[p["i"]]
             cabezales.append(((a + z) / 2, along, (L / 2 + C[0]["r"] + .3, .5), p["cabezal_z0"], p["cabezal_z1"] + .05))
+        for ab in b.get("estribos", []):            # encepado sobre pilotes grandes en cada orilla
+            cabezales.append((ab["xy"], ab["along"], tuple(ab["half"]), ab["z0"], ab["z1"]))
+            for c in ab["pilotes"]:
+                v, f = _prisma(c["xy"], c["r"], c["z0"], ab["z0"] + .05, 14)
+                F += [tuple(x + len(V) for x in q) for q in f]
+                V += v
         if V:
             arq(_solido(f"{nom}_pilas", V, F), f"{nom}_pilas", "puente_pila")
+        if cabezales:
             arq(_bloques(f"{nom}_cabezales", cabezales), f"{nom}_cabezales", "puente_pila")
+        for k, h in enumerate(b.get("cartelas", [])):   # apoyos de acero en cuna entre el estribo y cada viga
+            idx = list(range(h["i0"], h["i1"] + 1))
+            n = max(len(idx) - 1, 1)
+            for g, (g0, g1) in enumerate(spans):
+                sec = []
+                for m, i in enumerate(idx):
+                    f = (m / n) if h["fin"] == h["i0"] else 1 - m / n      # 0 en el estribo, 1 donde acaba la cartela
+                    zinf = h["z0"] + f * (aba[i] - .05 - h["z0"])
+                    sec.append([(*(P[i] + s * IN[i]), z) for s, z in ((g0 + .1, zinf), (g1 - .1, zinf), (g1 - .1, aba[i] + .02), (g0 + .1, aba[i] + .02))])
+                arq(_barrido(f"{nom}_cartela{k}_{g}", sec), f"{nom}_cartela{k}_{g}", "puente_cartela")
+        if gw:                                       # la pareja se cierra en los dos extremos y sobre cada apoyo con una viga transversal
+            ends = []
+            for i in sorted({0, len(P) - 1, *b.get("apoyos", [])}):
+                ends.append(((P[i] + IN[i] * w / 2), IN[i], (w / 2, .15), aba[i] + .02, tablero[i] - .25))
+            arq(_bloques(f"{nom}_diafragmas", ends), f"{nom}_diafragmas", "puente_viga")
 
 
 def fondos(E, arq, cajas):

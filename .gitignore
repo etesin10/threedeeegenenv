@@ -23,3 +23,5 @@ output/
 library/objects/
 library/materials/
 _para_borrar_*/
+library/dem/
+library/osm/

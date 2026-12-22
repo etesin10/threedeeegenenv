@@ -163,8 +163,12 @@ def habitacion():
 
 if EXT:
     import exterior_bl
-    exterior_bl.terreno(E, arq, MATS, CAJAS)
+    if not E["exterior"].get("juego"):                 # en un nivel de juego el suelo real sustituye al de la foto
+        exterior_bl.terreno(E, arq, MATS, CAJAS)
     exterior_bl.edificios(E, arq, poner, MATS, CAJAS)
+    exterior_bl.terreno_dem(E, arq, MATS, CAJAS)
+    if not CAJAS:
+        exterior_bl.bosque(E, MATS, coleccion("Bosque"))
     exterior_bl.puentes(E, arq)
     exterior_bl.fondos(E, arq, CAJAS)
 else:
@@ -230,7 +234,7 @@ W, H = E["W"], E["H"]
 cam.data.sensor_fit = "HORIZONTAL" if W >= H else "VERTICAL"
 cam.data.sensor_width = cam.data.sensor_height = 36.0
 cam.data.lens = E["f"] / max(W, H) * 36.0
-cam.data.clip_start, cam.data.clip_end = .02, 2000 if EXT else 100
+cam.data.clip_start, cam.data.clip_end = .02, (20000 if (E.get("exterior") or {}).get("dem") else 2000) if EXT else 100
 S.camera = cam
 
 # ------------------------------------------------------------------ luces
@@ -336,7 +340,10 @@ elif MODO == "render":
     bpy.ops.render.render(write_still=True)
     # mapa de identidades: color plano por objeto
     ids, anteriores = {}, {}
-    objs = [o for o in S.objects if o.type == "MESH"]
+    for o in S.objects:                                 # el bosque instanciado queda fuera del mapa de identidades
+        if o.name.startswith(("bosque", "conifera")):
+            o.hide_render = True
+    objs = [o for o in S.objects if o.type == "MESH" and not o.name.startswith(("bosque", "conifera"))]
     for i, o in enumerate(objs):
         o.pass_index = i + 1
         grupo = o.name if o.name in C_OBJ.objects else o.data.materials[0].name
@@ -386,10 +393,40 @@ else:
     S.render.filepath = str(DST / "render_vista2.png")
     bpy.ops.render.render(write_still=True)
     S.camera = cam
-    util.exportar([o for o in S.objects if o.type == "MESH"], DST / "escena.glb", DST / "escena.fbx")
+    util.exportar([o for o in S.objects if o.type == "MESH" and not o.name.startswith(("bosque", "conifera"))], DST / "escena.glb", DST / "escena.fbx")
+    if "variantes_conifera" in bpy.data.collections:   # los arboles del follaje, un asset por especie, para Unreal
+        bpy.data.collections["variantes_conifera"].hide_viewport = False
+        for o in bpy.data.collections["variantes_conifera"].objects:
+            o.hide_viewport = False
+            (DST / "objetos" / o.name).mkdir(parents=True, exist_ok=True)
+            util.exportar([o], DST / f"objetos/{o.name}/SM_{o.name}.glb", DST / f"objetos/{o.name}/SM_{o.name}.fbx")
     # la habitacion como un solo asset con origen en (0,0,0), para colocarla en Unreal junto a los objetos
     copias = []
+    wat = [o for o in C_ARQ.objects if o.name.startswith("SM_arq_superficie_agua")]
+    if wat:                                          # el agua se queda aunque un Landscape sustituya al suelo
+        (DST / "objetos" / "agua").mkdir(parents=True, exist_ok=True)
+        k = wat[0].copy()
+        k.data = wat[0].data.copy()
+        S.collection.objects.link(k)
+        k.name = k.data.name = "SM_agua"
+        util.exportar([k], DST / "objetos/agua/SM_agua.glb", DST / "objetos/agua/SM_agua.fbx")
+        bpy.data.meshes.remove(k.data)
+    ter = [o for o in C_ARQ.objects if o.name.startswith("SM_arq_terreno_")]
+    if ter:                                         # kilometros de suelo: un asset propio (en Unreal, o un Landscape en su lugar)
+        copias = []
+        for o in ter:
+            k = o.copy()
+            k.data = o.data.copy()
+            S.collection.objects.link(k)
+            copias.append(k)
+        t = util.unir(copias, "SM_terreno")
+        (DST / "objetos" / "terreno").mkdir(parents=True, exist_ok=True)
+        util.exportar([t], DST / "objetos/terreno/SM_terreno.glb", DST / "objetos/terreno/SM_terreno.fbx")
+        bpy.data.meshes.remove(t.data)
+    copias = []
     for o in list(C_ARQ.objects):
+        if o.name.startswith(("SM_arq_terreno_", "SM_arq_superficie_agua")):
+            continue
         k = o.copy()
         k.data = o.data.copy()
         S.collection.objects.link(k)
