@@ -64,18 +64,33 @@ def terreno(E, arq, mats, cajas):
         f = F[C == k]
         if not len(f):
             continue
-        us, inv = np.unique(f, return_inverse=True)
         esc = (mats.get(n) or {}).get("escala_m", 2.0)
-        uv = V[us][:, :2] / esc
-        if (mats.get(n) or {}).get("uv_camara"):            # textura de la foto: cada vertice toma el pixel donde lo ve la camara
-            uv = _uv_camara(E, V[us])
-        o = _malla(f"suelo_{n}", V[us], inv.reshape(-1, 4), uv)
-        for p in o.data.polygons:
-            p.use_smooth = True
-        arq(o, f"suelo_{n}", n)
+        partes = [(n, f)]
+        if (mats.get(n) or {}).get("uv_camara"):            # textura de la foto: solo donde la camara ve el suelo
+            visto = _en_foto(E, V)
+            dentro = visto[f].all(1)
+            partes = [(n, f[dentro]), (f"{n}_fuera_foto" if f"{n}_fuera_foto" in mats else n, f[~dentro])]
+        for mat, f in partes:
+            if not len(f):
+                continue
+            us, inv = np.unique(f, return_inverse=True)
+            uv = _uv_camara(E, V[us]) if mat == n and (mats.get(n) or {}).get("uv_camara") else V[us][:, :2] / (mats.get(mat) or {}).get("escala_m", esc)
+            o = _malla(f"suelo_{mat}", V[us], inv.reshape(-1, 4), uv)
+            for p in o.data.polygons:
+                p.use_smooth = True
+            arq(o, f"suelo_{mat}", mat)
     for i, l in enumerate(E["exterior"]["losas"]):
         c = [tuple(q) for q in l["contorno"]]
         arq(pl.losa(c, l["z"] - .04, l["z"] + .035, "losa", .008), f"losa_{i}", "losa")
+
+
+def _en_foto(E, P, margen=.02):
+    """Puntos que ve la camara de la foto: delante de ella y dentro del encuadre."""
+    R, t = np.array(E["marco"]["R"]), np.array(E["marco"]["t"])
+    c = (P - t) @ R
+    z = np.maximum(c[:, 2], 1e-3)
+    u, v = c[:, 0] / z * E["f"] / E["W"] + .5, c[:, 1] / z * E["f"] / E["H"] + .5
+    return (c[:, 2] > .5) & (u > -margen) & (u < 1 + margen) & (v > -margen) & (v < 1 + margen)
 
 
 def _uv_camara(E, P):

@@ -538,6 +538,8 @@ def _materiales_exterior(c: Ctx, e: dict, img) -> dict:
     for n, rug in (("agua", .25), ("grava", .95), ("tierra", .95)):   # ondas, cantos sueltos, una orilla: ningun mosaico los repite; la foto si
         f = _suelo_foto(img, T, n, e, d, c.tmp / "cielo.png") if foto and n in T["colores"] else None
         if f:
+            if n in M:                              # donde la camara no ve el suelo se queda el mosaico
+                M[f"{n}_fuera_foto"] = M[n]
             M[n] = {"color": [1, 1, 1], "tex": {"base": str(f)}, "rug": rug, "uv_camara": True}
     for b in x.get("puentes", []):                 # madera y hormigon CC0 con los colores de la foto
         M["puente_viga"] = c.bib.familia("madera", b["color_viga"], d)
