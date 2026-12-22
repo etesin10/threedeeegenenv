@@ -67,6 +67,30 @@ The flow decides by itself whether the photo is an exterior: the LLM says so or,
 | Far loose objects (over 45 m, or behind a bridge) | Photo cards too; with `photo_textures: false`, 3D models like the near ones |
 | Sky and sun | Poly Haven CC0 HDRI, with a sun light in the same direction. If the photo's sky is grey and bright, an overcast HDRI and a soft, weak sun |
 
+### Real places: a game level (`location.json`)
+If the scene folder has a `location.json`, the scene becomes a level for a game instead of a copy of the photo:
+
+```jsonc
+{"lat": 51.17317, "lon": -115.57441,             // the place (for a bridge: its middle)
+ "bearing_deg": 52.1, "view_bearing_deg": 14,   // optional: the bridge's direction and where the photo looks, from north
+ "landmark": {"lat": 51.229, "lon": -115.563, "x_frac": 0.825},   // optional, best: a peak in the photo and where it is across (0..1)
+ "bridge_ends": [[51.17292, -115.57492], [51.17342, -115.57390]], // optional: the bridge's two ends on the map
+ "size_m": 12000}                               // optional: side of the terrain square
+```
+
+| Part | How it is done |
+|---|---|
+| Ground | Copernicus DEM GLO-30 for kilometres around (downloaded once to `library\dem`), with the forest canopy taken off. Full detail within 450 m, a coarse grid beyond |
+| River | Outline from OpenStreetMap (official API, kept in `library\osm`): the bed is carved 1.5 m into the model, with a water surface `SM_water` and a gravel riverbed |
+| Layers | Water, gravel, grass, forest and rock from height, slope and the map, with tileable CC0 Poly Haven textures per layer |
+| Forest | Instanced conifers (spruce, fir, pine) where the forest layer is. In Unreal: hierarchical instances, one component per species and km², automatic LODs |
+| Bridge | With `bridge_ends`: straight between the map's ends, level across, symmetric arch, abutments on the real ground and embankments. A `bridge.json` next to the photo gives the published dimensions (span, rise, girder depth, haunches...) |
+| Photo | Used only for the style. No photo cards, projected ground or facades in the level, the .blend, the GLB/FBX or Unreal |
+
+The output gets `terrain\` (`heightmap.png` 16 bit, `layer_*.png`, `foliage.json`, `terrain.json`, `SOURCE.md` with the credits) and
+`objects\terrain`, `objects\water`, `objects\conifer_<species>`. To check the level from other angles:
+`blender -b output\<name>\scene.blend -P scripts\blender\views.py -- <absolute output folder> 48` writes `views\contact_sheet.png`.
+
 ### Memory
 The LLM and ComfyUI do not fit at the same time, so the flow alternates them. At the end it reloads in LM Studio whatever was there.
 Do not launch two scenes at once.
@@ -135,6 +159,10 @@ To watch it live: open Blender, leave the startup scene and press Connect in the
 
 It imports each mesh once into `/Game/Scenes/<name>`, places the instances and creates the camera. Repeating it replaces the previous actors.
 In exteriors it adds sun and sky, and in interiors the lit lamps; the rest of the lighting is up to you.
+
+With `location.json` the ground comes in as `SM_terrain` and the forest as foliage. For a real Landscape: *Landscape mode > Import from File*
+with `terrain\heightmap.png` and the location and scale the script prints, layers from `terrain\layer_*.png`; name it `Landscape_<name>`
+and run the script again, and `SM_terrain` is left out.
 
 ## Limitations
 - A single photo: what is not seen is invented or left empty (behind the camera, the other side of the furniture).

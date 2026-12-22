@@ -66,5 +66,7 @@ library models over, see [docs/migration.md](docs/migration.md).
 - **Third-party models and assets**: the MIT licence does not cover them; each one has its own licence. MoGe-2 is listed as **non-commercial** on its authors' page: read [docs/models.md](docs/models.md#licences) before
   using the results in anything commercial.
 - **Textures and sky**: [Poly Haven](https://polyhaven.com) (CC0).
+- **Terrain of real places**: Copernicus DEM GLO-30 (free use with attribution) and OpenStreetMap water outlines
+  (© OpenStreetMap contributors, [ODbL](https://www.openstreetmap.org/copyright)); credits in each scene's `terrain\SOURCE.md`.
 - Flow ideas (matched camera, grey blockout, route per object, instances, pauses) inspired by
   [sensei-environment-workflow](https://github.com/UnrealSensei/sensei-environment-workflow) (MIT); no code or text was copied.

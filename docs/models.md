@@ -46,3 +46,10 @@ This is what each page says in December 2026. It is not legal advice: if you are
 | **MoGe-2** | **Contradictory**: MIT on the Comfy-Org copy, **CC BY-NC-SA 4.0 (non-commercial)** on [its authors' one](https://huggingface.co/Ruicheng/moge-2-vitl-normal) | Clear the licence with the authors before any commercial use |
 | DINOv3 (inside Pixal3D) | MIT on the copy; Meta's original has its own licence | Check the original |
 | LLM | Each model's own, on its LM Studio page | |
+
+| Data | Licence | Watch out for |
+|---|---|---|
+| Copernicus DEM GLO-30 (terrain) | Free use with attribution | Keep the credit: "produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA" |
+| OpenStreetMap (river outlines, bridge ends) | [ODbL 1.0](https://www.openstreetmap.org/copyright) | Credit "(c) OpenStreetMap contributors". What is made from it (the river mask, the carved ground) is a derived database: if you publish it, it stays under ODbL. The raw downloads stay in `library\osm`, outside the repository |
+
+Each scene with real terrain writes both credits to `output\<name>\terrain\SOURCE.md`; keep them with anything you publish.
