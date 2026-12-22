@@ -61,9 +61,10 @@ The flow decides by itself whether the photo is an exterior: the LLM says so or,
 | Far buildings | A simple volume with the photo of its facade |
 | Trees, bushes, rocks, signs | Own models (`scripts/blender/nature.py`), in seconds. A few models repeated at different sizes |
 | Cars | One TRELLIS.2 model per kind (sedan, SUV, pickup), in silver, and copies painted in each car's color |
-| Water (river, lake) | Part of the terrain: a flat surface in the photo's color, slightly rough |
+| Water, gravel, bare soil | Part of the terrain. Water, gravel and bare soil (not a planted bed) take the photo itself, projected from the camera. With `photo_textures: false`, water is a flat slightly rough surface in the photo's color and gravel/soil use CC0 textures |
 | Bridges | Measured from the photo column by column: deck, girder, railing with cables and piers. The width is not seen from the side: 3.6 m is assumed |
-| Mountains, far forest | A card at their distance with the photo itself: right from the camera, flat from anywhere else |
+| Mountains, far forest | A card at their distance with the photo itself: right from the camera, flat from anywhere else. With `photo_textures: false`, a simple 3D ridge with their crest, in rock or forest color |
+| Far loose objects (over 45 m, or behind a bridge) | Photo cards too; with `photo_textures: false`, 3D models like the near ones |
 | Sky and sun | Poly Haven CC0 HDRI, with a sun light in the same direction. If the photo's sky is grey and bright, an overcast HDRI and a soft, weak sun |
 
 ### Memory

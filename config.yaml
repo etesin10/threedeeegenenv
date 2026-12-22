@@ -72,6 +72,7 @@ llm:
         reviewer: claude-opus-5-5
 
 review_mode: never                      # never | pauses (stops at blockout, objects and scene)
+photo_textures: true                    # false: nothing made of the photo's pixels (ground, far mountains, far objects): CC0 materials and 3D relief
 
 agent:
   max_review_rounds: 2             # correction rounds after the final render

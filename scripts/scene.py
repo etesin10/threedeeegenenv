@@ -535,8 +535,9 @@ def _exterior_materials(c: Ctx, e: dict, img) -> dict:
     M["roof"], M["back_bld"] = {"color": [.30, .28, .26], "rough": .8}, {"color": [.5, .5, .5], "rough": .8}
     M["water"] = {"color": col.get("water", [.34, .5, .52]), "rough": .3}
     T = x["terrain"]
+    photo = c.cfg.get("photo_textures", True)
     for n, rough in (("water", .25), ("gravel", .95), ("soil", .95)):   # ripples, loose stones, a river bank: no tile repeats them; the photo does
-        f = _ground_photo(img, T, n, e, d, c.tmp / "sky.png") if n in T["colors"] else None
+        f = _ground_photo(img, T, n, e, d, c.tmp / "sky.png") if photo and n in T["colors"] else None
         if f:
             M[n] = {"color": [1, 1, 1], "tex": {"base": str(f)}, "rough": rough, "camera_uv": True}
     for b in x.get("bridges", []):                 # CC0 wood and concrete in the colors of the photo
@@ -545,6 +546,9 @@ def _exterior_materials(c: Ctx, e: dict, img) -> dict:
         M["bridge_deck"] = {"color": [.55, .53, .50], "rough": .85}
         M["bridge_rail"] = {"color": [.62, .63, .65], "metal": 1.0, "rough": .35}
     for b in x.get("backdrops", []):              # far away: the photo itself, glowing like the view through a window
+        if "ridge" in b:                           # without photo pixels: rock or forest in the measured color
+            M[f"far_{b['id']}"] = c.bib.family("rock", b["color"], d) if b["kind"] == "mountain" else {"color": b["color"], "rough": .95}
+            continue
         t = geo.rectify(img, np.array(b["corners"]), e["frame"], e["f"], (1600, max(64, int(1600 * _ratio(b["corners"])))), geo.load_mask(b["mask"]))
         d.mkdir(parents=True, exist_ok=True)
         f = d / f"T_{b['id']}.png"
@@ -876,8 +880,10 @@ def _structure_listing(e: dict) -> str:
     parts = [f"terrain ({', '.join(have)})"] if have else []
     parts += [f"{len(x['buildings'])} building(s)"] if x.get("buildings") else []
     parts += [f"{len(x['bridges'])} bridge(s) with deck, girder, railing and piers"] if x.get("bridges") else []
-    far = sorted({b["kind"] for b in x.get("backdrops", [])})
+    far = sorted({b["kind"] for b in x.get("backdrops", []) if "ridge" not in b})
     parts += [f"far away {', '.join(far)} as flat photo cards"] if far else []
+    ridge = sorted({b["kind"] for b in x.get("backdrops", []) if "ridge" in b})
+    parts += [f"far away {', '.join(ridge)} as simple 3D relief"] if ridge else []
     return f"Also built, not editable here: {'; '.join(parts)}.\n" if parts else ""
 
 
@@ -1032,7 +1038,7 @@ def process(cfg: dict, name: str, review_mode: str, from_stage: str | None = Non
         c.report = {"history": [], "times_s": {}}
     c.log(f"Escenas3D | {name} | brain: {cfg['llm']['provider']} | review: {review_mode}" + (f" | from: {from_stage}" if from_stage else ""))
     c.report.pop("error", None)                       # the previous run's one, if resuming
-    c.report.update(name=name, llm=cfg["llm"]["provider"], status="in_progress")
+    c.report.update(name=name, llm=cfg["llm"]["provider"], status="in_progress", photo_textures=bool(cfg.get("photo_textures", True)))
     t0, cut = time.time(), None
     try:
         s = build_graph(c, review_mode, from_stage).invoke({"review_round": 0}, {"recursion_limit": 60})
@@ -1081,6 +1087,7 @@ def main() -> int:
     ap.add_argument("--blender", choices=["auto", "mcp", "headless"], help="open window with the MCP addon, or headless")
     ap.add_argument("--from-stage", choices=STAGES)
     ap.add_argument("--resume", action="store_true")
+    ap.add_argument("--no-photo-textures", action="store_true", help="nothing made of the photo's pixels: CC0 materials and 3D relief instead")
     ap.add_argument("--graph", action="store_true")
     argv, old = legacy_names.upgrade_argv(sys.argv[1:], STAGES)
     if old:
@@ -1092,6 +1099,8 @@ def main() -> int:
     if a.blender:
         cfg["blender"]["mode"] = a.blender
     rev = a.review_mode or cfg.get("review_mode", "never")
+    if a.no_photo_textures:
+        cfg["photo_textures"] = False
     if a.graph:
         class _C:                                      # the drawing needs no services
             pass

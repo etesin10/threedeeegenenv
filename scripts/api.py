@@ -70,6 +70,7 @@ class Options(BaseModel):
     llm: str
     review_mode: ReviewMode = ReviewMode.never
     blender: BlenderMode = BlenderMode.auto
+    photo_textures: bool = True
 
 
 class Job(BaseModel):
@@ -264,6 +265,8 @@ def create_app(job_queue: JobQueue | None = None, cfg: dict | None = None) -> Fa
         allow_paid: Annotated[bool, Form(description="Required for paid providers")] = False,
         review_mode: Annotated[ReviewMode, Form(description="pauses: stops at blockout, objects and review until you call /resume")] = ReviewMode.never,
         blender: Annotated[BlenderMode, Form(description="auto: in your open Blender if possible; headless: always without a window")] = BlenderMode.auto,
+        photo_textures: Annotated[bool, Form(description="true: water, gravel, soil and far mountains/objects use the photo's own pixels "
+                                                          "(closer to the photo from its camera, flat from elsewhere). false: CC0 materials and 3D relief")] = True,
     ):
         """Saves the input, queues it and answers right away with the id. The scene is generated afterwards."""
         photos, text, notes = photos or [], (text or "").strip(), (notes or "").strip()
@@ -271,7 +274,7 @@ def create_app(job_queue: JobQueue | None = None, cfg: dict | None = None) -> Fa
             raise HTTPException(422, "send photos or text: one of the two, and only one (for hints next to a photo use 'notes')")
         if len(photos) > MAX_PHOTOS:
             raise HTTPException(422, f"at most {MAX_PHOTOS} photos")
-        op = Options(llm=validate_llm(llm, allow_paid, cfg), review_mode=review_mode, blender=blender)
+        op = Options(llm=validate_llm(llm, allow_paid, cfg), review_mode=review_mode, blender=blender, photo_textures=photo_textures)
         save = {}
         for k, f in enumerate(photos):
             b, ext = read_photo(f)

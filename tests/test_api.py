@@ -286,3 +286,18 @@ def test_health_does_not_accept_a_missing_blender(e):
     with TestClient(api.create_app(e.job_queue(), cfg), base_url="http://127.0.0.1") as c:
         s = c.get("/health").json()
     assert s["blender"] is False and s["ok"] is False
+
+
+def test_photo_textures_travels_from_the_request_to_the_command_line(e):
+    with e.client() as c:
+        t = submit(c, "plain", photo_textures="false").json()
+        assert t["options"]["photo_textures"] is False
+        wait(c, t["id"], "done")
+        t2 = submit(c, "photo").json()
+        assert t2["options"]["photo_textures"] is True
+        wait(c, t2["id"], "done")
+        lines = (e.root / "order.txt").read_text().splitlines()
+    assert lines[0].endswith("--no-photo-textures") and "--no-photo-textures" not in lines[1]
+    schema = api.create_app(e.job_queue(), load_config()).openapi()
+    form = next(s for k, s in schema["components"]["schemas"].items() if "photo_textures" in s.get("properties", {}) and "photos" in s["properties"])
+    assert form["properties"]["photo_textures"]["default"] is True

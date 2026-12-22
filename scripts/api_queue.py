@@ -175,6 +175,8 @@ class JobQueue:
         """Command line that runs the job."""
         o = t["options"]
         r = [*self.launcher, "--scene", t["name"], "--llm", o["llm"], "--review-mode", o["review_mode"], "--blender", o["blender"]]
+        if not o.get("photo_textures", True):
+            r.append("--no-photo-textures")
         return r + (["--resume"] if t["resume"] else [])
 
     def _run(self, t: dict) -> None:

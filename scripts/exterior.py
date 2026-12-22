@@ -162,10 +162,13 @@ def build(P: np.ndarray, f: float, dets: list[dict], cfg: dict, img: np.ndarray,
     structure = union(*[t for t, x in VOCABULARY.items() if x[2] == "far"])    # a "bridge" that did not hold up as one is ground again
     for b in bridges:
         structure |= geo.load_mask(b["mask"])
-    objs, far_objs = _objects(dets, v, buildings, structure, union(*[t for t, c in FLOORS.items() if c in PHOTO_GROUND]))
-    backdrops = [b for i, d in enumerate(d for d in dets if d["obj"]["category"] == "far") if (b := _backdrop(d, v, i))]
+    photo = cfg.get("photo_textures", True)            # False: nothing in the scene is made of the photo's own pixels
+    objs, far_objs = _objects(dets, v, buildings, structure, union(*[t for t, c in FLOORS.items() if c in PHOTO_GROUND]) if photo else None,
+                              FAR_CARD if photo else float("inf"))
+    backdrops = [b for i, d in enumerate(d for d in dets if d["obj"]["category"] == "far") if (b := _backdrop(d, v, i, relief=not photo))]
     far_d = float(np.median([b["depth"] for b in backdrops])) if backdrops else 2 * FAR_CARD
-    backdrops += [b for i, (d, y) in enumerate(far_objs) if (b := _backdrop(d, v, len(backdrops) + i, y if y > FAR_CARD else far_d))]
+    if photo:
+        backdrops += [b for i, (d, y) in enumerate(far_objs) if (b := _backdrop(d, v, len(backdrops) + i, y if y > FAR_CARD else far_d))]
     sky_d = max((d for d in dets if d["obj"]["kind"] == "sky"), key=lambda d: d["area"], default=None)
     overcast = False
     if sky_d is not None:
@@ -376,7 +379,7 @@ FAR_CARD = 45.0      # m: from here on a loose object is a picture of itself (it
 PHOTO_GROUND = ("gravel", "soil", "water")     # grounds textured with the photo itself (see scene._ground_photo)
 
 
-def _objects(dets, v: View, buildings, structure=None, photo_ground=None) -> tuple[list[dict], list[tuple[dict, float]]]:
+def _objects(dets, v: View, buildings, structure=None, photo_ground=None, far_card=FAR_CARD) -> tuple[list[dict], list[tuple[dict, float]]]:
     """Places what is loose on the terrain (cars, plants, rocks, posts...) and shares out the models.
     Far away ones are returned apart, with their distance, to become photo cards."""
     objs, far = [], []
@@ -397,7 +400,7 @@ def _objects(dets, v: View, buildings, structure=None, photo_ground=None) -> tup
         yc = float(np.percentile(q[:, 1], 30))
         if o["category"] == "rock" and photo_ground is not None and _small_stone(d["bbox"], yc, v, photo_ground):
             continue                                  # the photo on the ground already shows it, at its real size
-        if o["category"] != "extra" and (yc > FAR_CARD or _behind(m, structure, d["bbox"])):
+        if o["category"] != "extra" and (yc > far_card or _behind(m, structure, d["bbox"])):
             far.append((d, yc))
             continue
         foot = v.to_floor([(x0 + x1) / 2], [y1 - .5])[0]
@@ -757,6 +760,17 @@ def _bridge(d, v: View, n: int) -> dict | None:
             "width": BRIDGE_WIDTH, "rail": RAIL_HEIGHT, "piers": piers, "fascia_color": fascia, "pier_color": pier_color}
 
 
+def _ridge(m, v: View, depth: float, n: int = 48) -> list[list[float]]:
+    """Top edge of a far mask, as (x, z) at its distance: the crest of a mountain or of a forest."""
+    cols = np.flatnonzero(m.any(0))
+    us = np.linspace(cols.min(), cols.max(), min(n, len(cols))).astype(int)
+    top = np.array([np.argmax(m[:, u]) for u in us])
+    p = ray_plane(us.astype(float), top.astype(float), v.c, 1, depth)
+    z = ndimage.uniform_filter1d(np.maximum(p[:, 2], 1.0), 3, mode="nearest")
+    z[[0, -1]] = np.minimum(z[[0, -1]], .3 * z.max())     # the ends come down instead of stopping as a cliff
+    return np.column_stack([p[:, 0], z]).round(2).tolist()
+
+
 def _water_color(img, m) -> list[float]:
     """Water mirrors the sky: its own color is in the most saturated pixels (glacial turquoise, green, brown)."""
     p = img[geo.erode(m, 2)].astype(float) / 255
@@ -803,8 +817,9 @@ def _piers(A, m, v: View, T, mid, e, bottom, step) -> tuple[list[dict], np.ndarr
     return piers, px
 
 
-def _backdrop(d, v: View, n: int, depth: float | None = None) -> dict | None:
-    """Mountain or forest far away: a vertical card at its distance with the photo on it (it only has to look right from the camera)."""
+def _backdrop(d, v: View, n: int, depth: float | None = None, relief: bool = False) -> dict | None:
+    """Mountain or forest far away: a vertical card at its distance with the photo on it (it only has to look right from the camera).
+    relief=True: instead of the photo, a simple 3D ridge with the top edge of the mask, for a material."""
     m = geo.load_mask(d["mask"])
     q = v.Q[geo.erode(m, 2) & v.ok]
     if depth is None:
@@ -813,7 +828,15 @@ def _backdrop(d, v: View, n: int, depth: float | None = None) -> dict | None:
     p = ray_plane([x0 - 2, x1 + 2, x1 + 2, x0 - 2], [y0 - 2, y0 - 2, y1 + 2, y1 + 2], v.c, 1, depth)    # top-left, top-right, bottom-right, bottom-left
     if not np.isfinite(p).all():
         return None
-    return {"id": f"far{n}", "kind": d["obj"]["kind"], "mask": d["mask"], "corners": p.round(2).tolist(), "depth": round(depth, 1)}
+    b = {"id": f"far{n}", "kind": d["obj"]["kind"], "mask": d["mask"], "corners": p.round(2).tolist(), "depth": round(depth, 1)}
+    if relief:
+        if (x1 - x0) < .12 * v.W:
+            return None                                   # a scrap of mountain: as a ridge it would be a spike
+        if b["kind"] == "mountain":                       # same outline from the camera, but far enough not to be a wall
+            depth = max(depth, 400.0)
+            b["depth"] = depth
+        b["ridge"], b["color"] = _ridge(m, v, depth), mt.mask_color(v.img, m)
+    return b
 
 
 # ------------------------------------------------------------------ materials

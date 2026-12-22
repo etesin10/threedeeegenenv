@@ -85,7 +85,8 @@ def _camera_uv(E, P):
     z = np.maximum(c[:, 2], 1e-3)
     u = c[:, 0] / z * E["f"] / E["W"] + .5
     v = c[:, 1] / z * E["f"] / E["H"] + .5
-    return np.clip(np.column_stack([u, 1 - v]), 0, 1)
+    uv = np.column_stack([u, 1 - v])
+    return 1 - np.abs(np.mod(uv, 2) - 1)                   # outside the photo, mirrored: a smear of the edge pixels looks worse
 
 
 def _local(y):
@@ -289,6 +290,14 @@ def backdrops(E, arch, boxes):
     if boxes:
         return
     for b in E["exterior"].get("backdrops", []):
+        if "ridge" in b:                               # relief: from the ground up to the crest, leaning back
+            R, y = np.array(b["ridge"]), b["depth"]
+            back = y + .25 * max(R[:, 1].max(), 10)
+            V = [(x, y, -1.0) for x, _ in R] + [(x, back, z) for x, z in R]
+            k = len(R)
+            F = [(i, i + 1, k + i + 1, k + i) for i in range(k - 1)]
+            arch(_solid(b["id"], V, F, [(x / 20, z / 20) for x, z in [(x, 0) for x, _ in R] + list(map(tuple, R))]), b["id"], f"far_{b['id']}")
+            continue
         o = _mesh(b["id"], b["corners"], [(3, 2, 1, 0)], [(0, 1), (1, 1), (1, 0), (0, 0)])
         o = arch(o, b["id"], f"exterior_{b['id']}")
         o.visible_shadow = False

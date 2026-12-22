@@ -70,6 +70,7 @@ flowchart TD
 | `llm` | `lmstudio`, `none` or another one in `config.yaml`. By default, the one in `config.yaml` |
 | `allow_paid` | `true` to use openai, claude, openrouter or gemini. Without it, they are rejected |
 | `review_mode` | `never` (default) or `pauses` |
+| `photo_textures` | `true` (default): water, gravel, soil and far mountains, forest and objects are made of the photo's own pixels; right from the photo's camera, flat from anywhere else. `false`: CC0 materials in the measured colors and simple 3D relief. `report.json` records which one was used |
 | `blender` | `auto` (default), `mcp` or `headless` |
 
 ### Statuses

@@ -730,3 +730,14 @@ def test_a_jar_is_a_solid_of_revolution_and_a_box_is_not():
 
 def test_cabinet_set_names_exist_in_the_catalog():
     assert all(analysis.CATALOG[k]["template"] == "cabinet" for k in common.CABINETS)
+
+
+def test_photo_textures_is_on_by_default_and_the_cli_turns_it_off(monkeypatch, tmp_path):
+    from common import load_config
+    assert load_config().get("photo_textures") is True
+    seen = {}
+    monkeypatch.setattr(scene, "pending", lambda: [])
+    monkeypatch.setattr(scene, "load_config", lambda: seen.setdefault("cfg", load_config()))
+    monkeypatch.setattr(sys, "argv", ["scene.py", "--no-photo-textures"])
+    scene.main()
+    assert seen["cfg"]["photo_textures"] is False

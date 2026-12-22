@@ -26,6 +26,7 @@ with the new name of each key. See [migration.md](migration.md).
 | `llm.resident_model` | `null` | Model left in LM Studio at the end if there was none |
 | `llm.lms_exe` | `auto` | LM Studio's `lms` program |
 | `review_mode` | `never` | `pauses` to stop at blockout, objects and review |
+| `photo_textures` | `true` | `false`: nothing in the scene is made of the photo's pixels (ground, far mountains, far objects); CC0 materials and 3D relief instead |
 | `agent.max_review_rounds` | 2 | Correction rounds |
 | `agent.max_object_retries` | 1 | Retries per object |
 | `agent.seed` | 42 | Change it to get another version |
@@ -72,6 +73,7 @@ With Ollama, memory is not managed automatically: if it does not fit next to Com
 | `--scene NAME` | Only that folder |
 | `--llm NAME` | Provider, or `none` |
 | `--review-mode pauses` | Stops at blockout, objects and review |
+| `--no-photo-textures` | Same as `photo_textures: false` for this run |
 | `--resume` | Continues after a pause or a cut |
 | `--from-stage STAGE` | Redoes from `prepare`, `analyze`, `measure`, `blockout`, `objects`, `materials`, `assemble`, `review` or `export` |
 | `--blender auto\|mcp\|headless` | Where it is assembled |
