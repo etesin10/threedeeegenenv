@@ -766,7 +766,7 @@ def _cresta(m, v: Vista, prof: float, n: int = 48) -> list[list[float]]:
     us = np.linspace(cols.min(), cols.max(), min(n, len(cols))).astype(int)
     arr = np.array([np.argmax(m[:, u]) for u in us])
     p = rayo_plano(us.astype(float), arr.astype(float), v.c, 1, prof)
-    z = ndimage.uniform_filter1d(np.maximum(p[:, 2], 1.0), 3, mode="nearest")
+    z = ndimage.uniform_filter1d(ndimage.median_filter(np.maximum(p[:, 2], 1.0), 9, mode="nearest"), 3, mode="nearest")  # los picos estrechos (una copa metida en la mascara) se van: la cresta de una montana es ancha
     z[[0, -1]] = np.minimum(z[[0, -1]], .3 * z.max())     # los extremos bajan en vez de acabar en un corte
     return np.column_stack([p[:, 0], z]).round(2).tolist()
 
