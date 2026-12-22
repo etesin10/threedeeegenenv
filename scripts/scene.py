@@ -539,6 +539,8 @@ def _exterior_materials(c: Ctx, e: dict, img) -> dict:
     for n, rough in (("water", .25), ("gravel", .95), ("soil", .95)):   # ripples, loose stones, a river bank: no tile repeats them; the photo does
         f = _ground_photo(img, T, n, e, d, c.tmp / "sky.png") if photo and n in T["colors"] else None
         if f:
+            if n in M:                              # where the camera does not see the ground, the tile stays
+                M[f"{n}_off_photo"] = M[n]
             M[n] = {"color": [1, 1, 1], "tex": {"base": str(f)}, "rough": rough, "camera_uv": True}
     for b in x.get("bridges", []):                 # CC0 wood and concrete in the colors of the photo
         M["bridge_fascia"] = c.bib.family("wood", b["fascia_color"], d)

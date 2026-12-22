@@ -64,18 +64,33 @@ def terrain(E, arch, mats, boxes):
         f = F[C == k]
         if not len(f):
             continue
-        us, inv = np.unique(f, return_inverse=True)
         esc = (mats.get(n) or {}).get("scale_m", 2.0)
-        uv = V[us][:, :2] / esc
-        if (mats.get(n) or {}).get("camera_uv"):            # a photo texture: each vertex takes the pixel the camera sees it at
-            uv = _camera_uv(E, V[us])
-        o = _mesh(f"floor_{n}", V[us], inv.reshape(-1, 4), uv)
-        for p in o.data.polygons:
-            p.use_smooth = True
-        arch(o, f"floor_{n}", n)
+        parts = [(n, f)]
+        if (mats.get(n) or {}).get("camera_uv"):            # a photo texture: only where the camera sees the ground
+            seen = _in_photo(E, V)
+            inside = seen[f].all(1)
+            parts = [(n, f[inside]), (f"{n}_off_photo" if f"{n}_off_photo" in mats else n, f[~inside])]
+        for mat, f in parts:
+            if not len(f):
+                continue
+            us, inv = np.unique(f, return_inverse=True)
+            uv = _camera_uv(E, V[us]) if mat == n and (mats.get(n) or {}).get("camera_uv") else V[us][:, :2] / (mats.get(mat) or {}).get("scale_m", esc)
+            o = _mesh(f"floor_{mat}", V[us], inv.reshape(-1, 4), uv)
+            for p in o.data.polygons:
+                p.use_smooth = True
+            arch(o, f"floor_{mat}", mat)
     for i, l in enumerate(E["exterior"]["slabs"]):
         c = [tuple(q) for q in l["outline"]]
         arch(pl.slab(c, l["z"] - .04, l["z"] + .035, "slab", .008), f"slab_{i}", "slab")
+
+
+def _in_photo(E, P, margin=.02):
+    """Points the reference camera sees: in front of it and inside the frame."""
+    R, t = np.array(E["frame"]["R"]), np.array(E["frame"]["t"])
+    c = (P - t) @ R
+    z = np.maximum(c[:, 2], 1e-3)
+    u, v = c[:, 0] / z * E["f"] / E["W"] + .5, c[:, 1] / z * E["f"] / E["H"] + .5
+    return (c[:, 2] > .5) & (u > -margin) & (u < 1 + margin) & (v > -margin) & (v < 1 + margin)
 
 
 def _camera_uv(E, P):
