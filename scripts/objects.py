@@ -284,12 +284,12 @@ def spec(ctx, o: dict, img: np.ndarray, scene: dict, folder: Path, bib, extra: d
     w, d, h = o["size"]
     if o["route"] in ("flat", "fabric"):
         tex = photo_texture(o, img, scene, folder / "textures")
-        mats = {"photo": {"color": [.8, .8, .8], "tex": {"base": str(tex)}, "alfa": True, "rough": .85},
+        mats = {"photo": {"color": [.8, .8, .8], "tex": {"base": str(tex)}, "alpha": True, "rough": .85},
                 "edge_band": {"color": [.8, .78, .72], "rough": .8}, "bar": {"color": [.75, .7, .6], "metal": .6, "rough": .4}}
         if o["route"] == "flat" and o["support"] == "wall":   # hanging: it is built lying down and stood up when placed
             return {"name": o["asset"], "output": str(folder), "template": "fabric", "size": [w, .004, h], "params": {}, "materials": mats}
         return {"name": o["asset"], "output": str(folder), "template": o["route"], "size": [w, d, h],
-                "params": {"alfa": True}, "materials": mats}
+                "params": {"alpha": True}, "materials": mats}
     mats, params = mt.for_object(o, img, bib, folder / "textures", extra)
     return {"name": o["asset"], "output": str(folder), "template": o["template"] or "generic", "size": [w, d, h],
             "params": {**params, **(o.get("params") or {})}, "materials": mats}

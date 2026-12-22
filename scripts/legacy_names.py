@@ -18,6 +18,8 @@ mata clump
 mover move_to
 mundo world
 seto hedge
+alfa alpha
+sol_azimut sun_azimuth
 der right
 arr top
 aba bottom

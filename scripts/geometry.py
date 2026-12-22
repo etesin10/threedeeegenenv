@@ -213,11 +213,11 @@ def fit_pose(pts: np.ndarray, mask: np.ndarray, depth_: np.ndarray, frame: dict,
 
 
 # ------------------------------------------------------------------ textures rectified from the photo
-def rectify(img: np.ndarray, corners3d: np.ndarray, frame: dict, f: float, tam: tuple[int, int],
+def rectify(img: np.ndarray, corners3d: np.ndarray, frame: dict, f: float, size: tuple[int, int],
                mask: np.ndarray | None = None) -> np.ndarray:
     """Texture of a flat 3D rectangle (corners: top-left, top-right, bottom-right, bottom-left) read from the photo."""
     H, W = img.shape[:2]
-    w, h = tam
+    w, h = size
     a, b, c, d = np.asarray(corners3d, float)
     s, t = np.meshgrid((np.arange(w) + .5) / w, (np.arange(h) + .5) / h)
     s, t = s[..., None], t[..., None]

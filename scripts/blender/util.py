@@ -63,7 +63,7 @@ def material(name, s):
         nt.links.new(n.outputs[0], b.inputs["Base Color"])
         if s.get("emission"):
             nt.links.new(n.outputs[0], b.inputs["Emission Color"])
-        if s.get("alfa"):
+        if s.get("alpha"):
             nt.links.new(n.outputs[1], b.inputs["Alpha"])
     elif s.get("emission"):
         b.inputs["Emission Color"].default_value = (*linear(s["color"][:3]), 1)

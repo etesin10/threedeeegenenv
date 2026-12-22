@@ -31,11 +31,11 @@ def png(tmp_path):
 # ---------------------------------------------------------------- providers
 def test_request_openai_lmstudio(png):
     prov = CFG["llm"]["providers"]["lmstudio"]
-    r = brain.openai_request(prov, "m", "sis", "hola", [png], 100)
+    r = brain.openai_request(prov, "m", "sis", "hello", [png], 100)
     assert r["url"] == "http://127.0.0.1:1234/v1/chat/completions"
     assert "Authorization" not in r["headers"]
     c = r["json"]["messages"][1]["content"]
-    assert c[0] == {"type": "text", "text": "hola"} and c[1]["image_url"]["url"].startswith("data:image/jpeg;base64,")
+    assert c[0] == {"type": "text", "text": "hello"} and c[1]["image_url"]["url"].startswith("data:image/jpeg;base64,")
     assert r["json"]["max_tokens"] == 100
 
 
@@ -54,10 +54,10 @@ def test_request_without_key(monkeypatch):
 
 
 def test_request_claude(png):
-    r = brain.claude_request(CFG["llm"]["providers"]["claude"], "model-x", "sis", "hola", [png], 100)
+    r = brain.claude_request(CFG["llm"]["providers"]["claude"], "model-x", "sis", "hello", [png], 100)
     assert r["model"] == "model-x" and r["system"] == "sis" and r["max_tokens"] == 100
     c = r["messages"][0]["content"]
-    assert c[0]["source"]["media_type"] == "image/jpeg" and c[-1] == {"type": "text", "text": "hola"}
+    assert c[0]["source"]["media_type"] == "image/jpeg" and c[-1] == {"type": "text", "text": "hello"}
 
 
 def test_config_without_keys():

@@ -410,7 +410,7 @@ def flat(w, d, h, p):
     o = _obj(bm, "photo")
     o["uv_list"] = 1
     res = [o]
-    if not p.get("alfa"):
+    if not p.get("alpha"):
         res.append(box(-w / 2, w / 2, -d / 2, d / 2, 0, g - .0005, "edge_band", .001))
     return res
 

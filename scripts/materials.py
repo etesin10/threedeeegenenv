@@ -239,11 +239,11 @@ class Library:
     def family(self, name: str, color: list[float], target: Path, strength=.9) -> dict:
         """Material spec of a family, with the texture tinted to the given color."""
         ids, esc, rough, metal, rotate = FAMILIES[name]
-        mia = self.own.get(name)
-        if mia:
-            mark = hashlib.sha1(Path(mia["base"]).read_bytes()).hexdigest()[:6]   # another photo, another texture: do not reuse the previous one
-            base = tint(Path(mia["base"]), color, target / f"T_{slug(name)}_photo_{_h(color)}_{mark}.jpg", 1.0)
-            return {"color": color, "tex": {"base": str(base)}, "scale_m": mia["scale_m"], "rough": rough, "metal": metal,
+        own_tex = self.own.get(name)
+        if own_tex:
+            mark = hashlib.sha1(Path(own_tex["base"]).read_bytes()).hexdigest()[:6]   # another photo, another texture: do not reuse the previous one
+            base = tint(Path(own_tex["base"]), color, target / f"T_{slug(name)}_photo_{_h(color)}_{mark}.jpg", 1.0)
+            return {"color": color, "tex": {"base": str(base)}, "scale_m": own_tex["scale_m"], "rough": rough, "metal": metal,
                     "rotate": rotate, "family": name, "origin": "photo + FLUX"}
         for pid in ids:
             t = self.texture(pid)

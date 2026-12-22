@@ -872,7 +872,7 @@ def unreal_lights(e: dict) -> list[dict]:
     r = []
     x = e.get("exterior")
     if x:
-        r.append({"kind": "sun", "rotation": {"pitch": -float(x.get("sun_elevation", 48)), "yaw": round(-(float(x.get("sol_azimut", -130)) + 180), 1), "roll": 0.0},
+        r.append({"kind": "sun", "rotation": {"pitch": -float(x.get("sun_elevation", 48)), "yaw": round(-(float(x.get("sun_azimuth", -130)) + 180), 1), "roll": 0.0},
                   "color": (e.get("light") or {}).get("window_color", [1, .96, .9]), "intensity": 10.0})
     for o in e["objects"]:
         if o.get("light"):

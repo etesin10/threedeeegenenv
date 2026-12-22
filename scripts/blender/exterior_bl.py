@@ -205,7 +205,7 @@ def sky(S, ext, light, col_lights):
         im.image.pixels.foreach_get(px)
         j, i = np.unravel_index(px.reshape(H, W, 4)[..., :3].sum(-1).argmax(), (H, W))
         ext["sun_elevation"] = math.degrees(((j + .5) / H - .5) * math.pi)
-        mp.inputs["Rotation"].default_value[2] = (.5 - (i + .5) / W) * 2 * math.pi - math.radians(ext.get("sol_azimut", -130))
+        mp.inputs["Rotation"].default_value[2] = (.5 - (i + .5) / W) * 2 * math.pi - math.radians(ext.get("sun_azimuth", -130))
         mn.operation, mn.inputs[1].default_value = "MINIMUM", (6, 6, 6)
         L.new(tc.outputs["Generated"], mp.inputs[0])
         L.new(mp.outputs[0], im.inputs[0])
@@ -220,7 +220,7 @@ def sky(S, ext, light, col_lights):
             b.inputs[0].default_value = (.45, .65, 1, 1)
     S.world = w
     sun = bpy.data.objects.new("sun", bpy.data.lights.new("sun", "SUN"))
-    az, the = math.radians(ext.get("sol_azimut", -130)), math.radians(ext.get("sun_elevation", 48))
+    az, the = math.radians(ext.get("sun_azimuth", -130)), math.radians(ext.get("sun_elevation", 48))
     d = Vector((math.cos(az) * math.cos(the), math.sin(az) * math.cos(the), math.sin(the)))
     sun.rotation_euler = d.to_track_quat("Z", "Y").to_euler()
     sun.data.energy, sun.data.angle, sun.data.color = 3.5 * light.get("sun", 1.0), .02, light.get("window_color", [1, .95, .88])

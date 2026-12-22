@@ -118,7 +118,7 @@ def test_bad_photos_and_photo_with_text(e):
     with e.client() as c:
         def f(b, **d):
             return c.post("/scenes", files={"photos": ("x.png", b)}, data={"llm": "none", **d}).status_code
-        assert f(b"hola") == 422 and f(photo("GIF")) == 422 and f(photo(side=10)) == 422 and f(photo(), text="x") == 422
+        assert f(b"hello") == 422 and f(photo("GIF")) == 422 and f(photo(side=10)) == 422 and f(photo(), text="x") == 422
 
 
 def test_extension_comes_from_content(e):
