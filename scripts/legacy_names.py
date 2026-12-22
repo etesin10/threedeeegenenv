@@ -17,6 +17,7 @@ masc masks_
 mata clump
 mover move_to
 mundo world
+seto hedge
 der right
 arr top
 aba bottom

@@ -40,7 +40,7 @@ import materials as mt  # noqa: E402
 import objects as ob  # noqa: E402
 import vision  # noqa: E402
 from brain import Brain  # noqa: E402
-from common import (D_IN, D_OUT, IMG_EXT, ROOT, BlenderError, Logger, RunLock, blender, load_config, save_json,  # noqa: E402
+from common import (CABINETS, D_IN, D_OUT, IMG_EXT, ROOT, BlenderError, Logger, RunLock, blender, load_config, save_json,  # noqa: E402
                    read_json, slug)
 import legacy_names  # noqa: E402
 
@@ -321,7 +321,7 @@ def objects(c: Ctx, only: set[str] | None = None) -> dict:
     res, failed = {}, []
     # 1) templates, flat pieces and fabrics: seconds
     batch, pend = [], []
-    col_cabinets = mt.common_color(img, [o for o in e["objects"] if o["kind"].startswith("cabinet")])
+    col_cabinets = mt.common_color(img, [o for o in e["objects"] if o["kind"] in CABINETS])
     if col_cabinets:
         e["colors"]["cabinet"] = col_cabinets
     if not only and not e.get("exterior"):

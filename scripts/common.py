@@ -16,6 +16,7 @@ import yaml
 import legacy_names
 
 ROOT = Path(__file__).resolve().parent.parent
+CABINETS = ("tall_cabinet", "base_cabinet")      # one kitchen set: they share a color (the differences in the photo are light)
 D_IN, D_OUT, D_LIB, D_LOG = (ROOT / d for d in ("01_input", "output", "library", "logs"))
 IMG_EXT = {".png", ".jpg", ".jpeg", ".webp"}
 

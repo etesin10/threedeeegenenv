@@ -726,3 +726,7 @@ def test_a_jar_is_a_solid_of_revolution_and_a_box_is_not():
     assert objects.is_revolved(np.column_stack([np.cos(a), np.sin(a), z]))
     q = np.random.default_rng(1).uniform(-1, 1, (6000, 3))
     assert not objects.is_revolved(q)
+
+
+def test_cabinet_set_names_exist_in_the_catalog():
+    assert all(analysis.CATALOG[k]["template"] == "cabinet" for k in common.CABINETS)

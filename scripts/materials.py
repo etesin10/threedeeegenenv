@@ -12,7 +12,7 @@ import requests
 from PIL import Image
 
 import geometry as geo
-from common import D_LIB, save_json, read_json, slug
+from common import CABINETS, D_LIB, save_json, read_json, slug
 
 CAB = {"User-Agent": "scene-generator/1.0"}         # Poly Haven asks for its own one; no personal data
 API = "https://api.polyhaven.com"
@@ -332,7 +332,7 @@ def for_object(o: dict, img: np.ndarray, bib: Library, target: Path, scene_color
         return exterior.object_materials(o, img, bib, target)
     m = geo.load_mask(o["mask"])
     c = mask_color(img, m)
-    if o["kind"].startswith("cabinet"):                # same set, same color: the differences in the photo are light
+    if o["kind"] in CABINETS:                # same set, same color: the differences in the photo are light
         c = scene_colors.get("cabinet", c)
     desc, pl = o.get("description", "").lower(), o["template"]
     if pl in ("cabinet", "bookshelf", "door"):

@@ -8,6 +8,7 @@ from PIL import Image
 
 import geometry as geo
 import materials as mt
+from common import CABINETS
 
 
 def side_by_side(ref: Path, render: Path, dst: Path, overlay=False) -> Path:
@@ -122,7 +123,7 @@ def match_lights(c, e: dict, r: dict, ids: dict) -> dict[str, float]:
     h, w = next(iter(layers.values())).shape[:2]
     photo = np.asarray(Image.fromarray((r["photo"] * 255).astype(np.uint8)).resize((w, h), Image.BOX)).astype(float) / 255
     I = read_ids(c.tmp / "ids.png", (w, h))
-    kind = {o["instance"]: "cabinet" if o["kind"].startswith("cabinet") else o["asset"] for o in e["objects"]}
+    kind = {o["instance"]: "cabinet" if o["kind"] in CABINETS else o["asset"] for o in e["objects"]}
     by = {o["instance"]: o for o in e["objects"]}
     zones = []
     for i, n in ids.items():
@@ -174,7 +175,7 @@ def correct(c, e: dict, r: dict, first: bool) -> bool:
                     _scale(c, m, f, c.output / "objects" / "architecture" / "textures")
         elif n in by and v["px"] >= 60 and by[n].get("category") != "car" and by[n]["template"] != "tree":   # paint already applied; tree crowns with sky behind
             o = by[n]                                  # furniture of the same set shares the correction
-            key = "cabinet" if o["kind"].startswith("cabinet") else o["kind"] if o["real_path"] != "trellis" else o["asset"]
+            key = "cabinet" if o["kind"] in CABINETS else o["kind"] if o["real_path"] != "trellis" else o["asset"]
             groups.setdefault(key, []).append((o["asset"], v))
     changes = {}
     for xs in groups.values():

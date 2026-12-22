@@ -27,7 +27,7 @@ VOCABULARY = {
     "conifer": ("conifer tree", 8, "plant", "conifer", [350, 350, 800], .15), "tree": ("tree", 12, "plant", "tree", [400, 400, 600], 0),
     "bush": ("bush", 40, "plant", "bush", [90, 90, 70], 0), "flowering_bush": ("flowering shrub", 20, "plant", "bush", [70, 70, 50], .08),
     "lavender": ("lavender", 12, "plant", "clump", [110, 100, 70], .12), "clump": ("ornamental grass", 20, "plant", "clump", [60, 60, 40], .05),
-    "seto": ("hedge", 8, "plant", "bush", [200, 90, 90], -.05),
+    "hedge": ("hedge", 8, "plant", "bush", [200, 90, 90], -.05),
     "rock": ("boulder", 40, "rock", "rock", [70, 50, 45], 0), "slab": ("paving stone", 40, "slab", None, None, 0),
     "signal": ("sign post", 6, "post", "signal", [35, 5, 180], 0),
 }
@@ -423,7 +423,7 @@ def _plant(base, o, v, m, q, yc, p, width, height, col):
                 h = float(np.clip(ray_plane([uu], [np.argmax(m[:, uu])], v.c, 1, y)[0, 2] - v.z(y), .45 * height, 1.15 * height))
             k = float(rng.uniform(.92, 1.08))
             res.append({**base, "pos": [float(x), float(y), 0.0], "size": [w * k, (max(w, .8 * side) if nx * ny > 1 else min(w, 1.3 * side)) * k, h],
-                        "rot": float(rng.uniform(0, 6.28)) if t != "seto" else 0.0, "color": col})
+                        "rot": float(rng.uniform(0, 6.28)) if t != "hedge" else 0.0, "color": col})
     return res
 
 
@@ -629,7 +629,7 @@ def object_materials(o: dict, img, bib, target) -> tuple[dict, dict]:
             p = p[sat >= np.percentile(sat, 60)] * .8
     lum = p.mean(1)
     flower = np.zeros(len(p), bool)
-    if o["kind"] in ("flowering_bush", "bush", "seto", "lavender"):     # reds, pinks and purples that are not leaf
+    if o["kind"] in ("flowering_bush", "bush", "hedge", "lavender"):     # reds, pinks and purples that are not leaf
         r, g, b = p.T
         flower = (np.maximum(r, b) > 1.18 * g) & (p.max(1) - p.min(1) > (.12 if o["kind"] != "lavender" else .04)) & (lum > np.percentile(lum, 30))
     leaves = p[~flower] if (~flower).sum() > 40 else p
@@ -651,7 +651,7 @@ def object_materials(o: dict, img, bib, target) -> tuple[dict, dict]:
         par["spikes"] = True
         par.setdefault("flower", .3)
         mats.setdefault("flower", {"color": [.44, .38, .50], "rough": .7})
-    if o["kind"] == "seto":
+    if o["kind"] == "hedge":
         par["square"] = 4.0
     if o["template"] == "bush":
         par["leaf"] = float(np.clip(.06 * o["size"][2] ** .5, .03, .09))
