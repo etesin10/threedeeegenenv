@@ -8,6 +8,7 @@ provided under COPERNICUS by the European Union and ESA"). It is a surface model
     {"lat": .., "lon": ..,                       # the place (for a bridge: its middle)
      "bearing_deg": ..,                          # optional: direction of the main bridge, degrees from north
      "view_bearing_deg": ..,                     # optional: where the photo looks, degrees from north
+     "landmark": {"lat": .., "lon": .., "x_frac": ..},   # optional, best: a peak in the photo and where it is across (0..1)
      "size_m": 4000}                             # optional: side of the terrain square
 
 The scene keeps its own frame (camera at the origin, +Y forward, ground at z=0). The terrain is sampled on a grid
@@ -85,6 +86,11 @@ def enu_to_latlon(e, n, lat0, lon0):
     return lat, lon
 
 
+def _enu(lat, lon, lat0, lon0):
+    """lat/lon -> metres east/north of (lat0, lon0)."""
+    return (math.radians(lon - lon0) * R_EARTH * math.cos(math.radians(lat0)), math.radians(lat - lat0) * R_EARTH)
+
+
 def frame(scene: dict, loc: dict) -> dict:
     """Scene frame -> east/north around (lat, lon): rotation angle and the scene point that sits at (lat, lon)."""
     br = (scene.get("exterior") or {}).get("bridges") or []
@@ -99,6 +105,13 @@ def frame(scene: dict, loc: dict) -> dict:
         b = math.radians(loc["bearing_deg"])
         base = math.atan2(math.cos(b), math.sin(b)) - math.atan2(d[1], d[0])
         options = [base, base + math.pi]
+    lm = loc.get("landmark")
+    if lm and scene.get("frame"):                     # a summit seen in the photo: the surest way to turn the scene
+        import geometry as geo
+        C = np.array(geo.blender_camera_matrix(scene["frame"]))
+        ray = -C[:3, 2] + C[:3, 0] * (float(lm["x_frac"]) - .5) * scene["W"] / scene["f"]
+        e, n = _enu(float(lm["lat"]), float(lm["lon"]), float(loc["lat"]), float(loc["lon"]))
+        return {"angle": math.atan2(n, e) - math.atan2(ray[1], ray[0]), "anchor": anchor.tolist()}
     if "view_bearing_deg" in loc:                     # the photo looks that way: +Y of the scene must point there
         v = math.radians(loc["view_bearing_deg"])
         want = np.array([math.sin(v), math.cos(v)])
@@ -106,6 +119,73 @@ def frame(scene: dict, loc: dict) -> dict:
     elif "bearing_deg" not in loc:
         options = [0.0]
     return {"angle": options[0], "anchor": anchor.tolist()}
+
+
+def bridge_direction(scene: dict, loc: dict):
+    """With a landmark turning the scene and the bridge's bearing on the map: the bridge's direction in the scene frame."""
+    if "landmark" not in loc or "bearing_deg" not in loc:
+        return None
+    a = frame(scene, loc)["angle"]
+    b = math.radians(loc["bearing_deg"])
+    return (_rot(-a) @ np.array([math.sin(b), math.cos(b)])).round(5).tolist()
+
+
+def embank(meta: dict, out: Path, ends, log=print) -> None:
+    """Raises the ground to meet the bridge's ends (`ends`: [(x, y, z)]): an embankment sloping 1:2 down to the real ground.
+    The heightmap, the grids for Blender and the trees follow."""
+    g = np.load(meta["ground_file"])
+    xs, ys, Z = g["x"], g["y"], g["z"].copy()
+    X, Y = np.meshgrid(xs, ys)
+    up = np.zeros_like(Z)
+    for x, y, z in ends:
+        up = np.maximum(up, z - np.hypot(X - x, Y - y) / 2 - Z)
+    Z = Z + np.maximum(up, 0)
+    log(f"  terrain: embankments at the bridge ends, up to {up.max():.1f} m")
+    np.savez_compressed(out / "ground.npz", x=xs, y=ys, z=Z.astype(np.float32))
+    lo, hi = meta["min_m"], meta["max_m"]
+    q = np.round(np.clip((Z - lo) / max(hi - lo, 1e-3), 0, 1) * 65535).astype(np.uint16)
+    Image.fromarray(q[::-1].astype("<u2").copy()).save(out / "heightmap.png")
+    h = ground_at(meta)
+    for key in ("grid", "fine"):
+        G = meta.get(key)
+        if G:
+            GX, GY = np.meshgrid(G["x"], G["y"])
+            G["z"] = np.round(h(GX, GY), 2).tolist()
+    f = meta.get("forest", {}).get("file")
+    if f and Path(f).exists():
+        T = np.load(f)
+        T[:, 2] = h(T[:, 0], T[:, 1]) - .3
+        np.save(f, T)
+        fj = out / "foliage.json"
+        if fj.exists():
+            from common import read_json
+            J = read_json(fj)
+            J["instances"] = [[round(x * 100, 1), round(-y * 100, 1), round(z * 100, 1), round(r, 1), round(s, 3)] for x, y, z, r, s in T.tolist()]
+            save_json(fj, J)
+
+
+def _to_scene(fr: dict, lat0: float, lon0: float):
+    """lat, lon -> (x, y) in the scene frame."""
+    R, anchor = _rot(fr["angle"]), np.array(fr["anchor"])
+
+    def f(lat, lon):
+        """One point."""
+        return R.T @ np.array(_enu(lat, lon, lat0, lon0)) + anchor
+    return f
+
+
+def ground_at(meta: dict):
+    """Height of the terrain (scene frame, metres) at any x, y, from the saved grid."""
+    g = np.load(meta["ground_file"])
+    xs, ys, Z = g["x"], g["y"], g["z"]
+    step = float(xs[1] - xs[0])
+
+    def h(x, y):
+        """Bilinear height at arrays (or numbers) x, y."""
+        x, y = np.asarray(x, float), np.asarray(y, float)
+        r = ndimage.map_coordinates(Z, [np.atleast_1d((y - ys[0]) / step), np.atleast_1d((x - xs[0]) / step)], order=1, mode="nearest")
+        return float(r[0]) if x.ndim == 0 else r.reshape(x.shape)
+    return h
 
 
 def _rot(a):
@@ -137,6 +217,7 @@ def build(scene: dict, loc: dict, out: Path, log=print, dem: Dem | None = None) 
     near = np.hypot(*np.meshgrid(xs - c[0], ys - c[1])) < 60
     site = float(np.percentile(Hm[near], 5))
     Z = Hm - site
+    to_scene = _to_scene(fr, lat0, lon0)
     step = size / (verts - 1)
     gy, gx = np.gradient(ndimage.gaussian_filter(Z, 1.5), step)
     slope = np.degrees(np.arctan(np.hypot(gx, gy)))
@@ -156,16 +237,25 @@ def build(scene: dict, loc: dict, out: Path, log=print, dem: Dem | None = None) 
             "unreal": {"location_cm": [float(xs[0] * 100), float(-ys[-1] * 100), float((lo + hi) / 2 * 100)],
                        "scale": [step * 100, step * 100, scale_z], "layers": list(LAYERS),
                        "note": "Y is flipped for Unreal (left-handed): the heightmap's first row is the far (+Y) edge"}}
-    trees = forest(xs, ys, Z, w, slope, scene, int(loc.get("max_trees", 200000)), float(loc.get("tree_spacing_m", 7.0)))
+    np.savez_compressed(out / "ground.npz", x=xs.astype(np.float32), y=ys.astype(np.float32), z=Z.astype(np.float32))
+    keep_clear = [to_scene(*p) for p in loc.get("bridge_ends", [])]
+    trees = forest(xs, ys, Z, w, slope, keep_clear, int(loc.get("max_trees", 200000)), float(loc.get("tree_spacing_m", 7.0)))
     np.save(out / "forest.npy", trees)
     save_json(out / "foliage.json", {"source": "Escenas3D: conifers where the forest layer is, on slopes under 40 degrees",
                                      "columns": ["x_cm", "y_cm", "z_cm", "yaw_deg", "scale"], "tree_height_m_at_scale_1": TREE_H,
                                      "instances": [[round(x * 100, 1), round(-y * 100, 1), round(z * 100, 1), round(r, 1), round(s, 3)] for x, y, z, r, s in trees.tolist()]})
     meta["forest"] = {"file": str(out / "forest.npy"), "count": len(trees)}
+    meta["ground_file"] = str(out / "ground.npz")
+    meta["bridge_ends_xy"] = [list(map(float, p)) for p in keep_clear]
     save_json(out / "terrain.json", meta)
     k = max(1, (verts - 1) // 400)                       # a coarse grid for Blender: 10 m cells
     meta["grid"] = {"x": xs[::k].round(2).tolist(), "y": ys[::k].round(2).tolist(), "z": Z[::k, ::k].round(2).tolist(),
                     "layer": w[::k, ::k].argmax(-1).astype(int).tolist()}
+    r = float(loc.get("detail_m", 450))               # where one walks: the model's full detail
+    ci = (xs > c[0] - r) & (xs < c[0] + r)
+    ri = (ys > c[1] - r) & (ys < c[1] + r)
+    meta["fine"] = {"x": xs[ci].round(2).tolist(), "y": ys[ri].round(2).tolist(), "z": Z[np.ix_(ri, ci)].round(2).tolist(),
+                    "layer": w[np.ix_(ri, ci)].argmax(-1).astype(int).tolist()}
     log(f"  terrain: {size / 1000:.1f} km, {lo:.0f}..{hi:.0f} m around the site ({site:.0f} m above sea level), {len(trees)} trees")
     return meta
 
@@ -189,9 +279,9 @@ def layers(Z: np.ndarray, slope: np.ndarray, site: float) -> np.ndarray:
 TREE_H = 20.0                                         # metres of the reference conifer (scale 1)
 
 
-def forest(xs, ys, Z, w, slope, scene: dict, limit: int, spacing: float) -> np.ndarray:
+def forest(xs, ys, Z, w, slope, keep_clear, limit: int, spacing: float) -> np.ndarray:
     """Tree instances (x, y, z, yaw degrees, scale) in the scene frame: a jittered grid kept where the forest layer is,
-    thinning out at its edges, none on steep rock, in the water or on the photo's own ground (it has its trees)."""
+    thinning out at its edges, none on steep rock, in the water or within 15 m of the bridge (`keep_clear`: its two ends)."""
     rng = np.random.default_rng(7)
     step = xs[1] - xs[0]
     gx = np.arange(xs[0] + spacing / 2, xs[-1], spacing)
@@ -203,12 +293,11 @@ def forest(xs, ys, Z, w, slope, scene: dict, limit: int, spacing: float) -> np.n
     f = ndimage.map_coordinates(w[..., LAYERS.index("forest")], [r, c], order=1)
     sl = ndimage.map_coordinates(slope, [r, c], order=1)
     keep = (rng.random(X.shape) < (f - .35) / .4) & (sl < 40)
-    if scene.get("f"):                                # in front of the photo's camera, its own trees (cards) are what shows
-        half = math.atan(scene["W"] / 2 / scene["f"])
-        keep &= ~((Y > 0) & (Y < 150) & (np.abs(X) < Y * math.tan(half) + 10))
-    lim = (scene.get("limits") or {})
-    if lim:
-        keep &= ~((X > lim["x0"] - 2) & (X < lim["x1"] + 2) & (Y > lim["y0"] - 2) & (Y < lim["y1"] + 2))
+    if len(keep_clear) == 2:
+        a, b = np.asarray(keep_clear[0]), np.asarray(keep_clear[1])
+        d = b - a
+        t = np.clip(((X - a[0]) * d[0] + (Y - a[1]) * d[1]) / max(d @ d, 1e-6), 0, 1)
+        keep &= np.hypot(X - a[0] - t * d[0], Y - a[1] - t * d[1]) > 15
     X, Y, r, c = X[keep], Y[keep], r[keep], c[keep]
     if len(X) > limit:                                # too many: keep the nearest to the scene, it is where they show
         k = np.argsort(np.hypot(X, Y))[:limit]

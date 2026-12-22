@@ -169,7 +169,7 @@ def correct(c, e: dict, r: dict, first: bool) -> bool:
             if k.startswith("exterior") and m:          # what glows outside: the emission is adjusted, without compensating exposure
                 q = np.log(np.clip(v["photo"], 2e-3, .55) / np.maximum(v["render"], 2e-3)) - g   # below white, or the landscape is lost
                 m["emission"] = float(np.clip(m.get("emission", 1) * np.exp(np.clip(q.mean() + .2 * g, -1, .5)), .05, 6))
-            elif k not in ("glass", "interior_ed"):
+            elif k not in ("glass", "interior_ed") and not k.startswith("dem_"):   # the real ground is not where the photo shows it
                 f = _factor(q)
                 if np.abs(f - 1).max() >= .03:
                     _scale(c, m, f, c.output / "objects" / "architecture" / "textures")

@@ -196,3 +196,17 @@ def test_terrain_frame_turns_the_scene_so_the_bridge_and_the_view_match_the_map(
     assert np.allclose(R @ [0, 1], [0, 1], atol=1e-6) and np.allclose(R @ [1, 0], [1, 0], atol=1e-6)
     f = terrain.frame(s, {"bearing_deg": 0, "view_bearing_deg": 90})              # north-south, the photo looks east
     assert np.allclose(terrain._rot(f["angle"]) @ [0, 1], [1, 0], atol=1e-6)
+
+
+def test_mapped_bridge_is_straight_level_and_symmetric_between_the_map_ends():
+    b = {"width": 3.6, "rail": 1.1, "axis": [[0, 0, 0, 0]], "inward": [[0, 1]], "piers": []}
+    k = {"span_m": 80, "rise_to_span": .05, "span_to_depth": 65, "girder_steps": 3}
+    ground = lambda x, y: np.where(np.asarray(x) < 45, -5.0, 1.0)            # one bank lower than the other
+    r = X.mapped_bridge(b, k, [(0, 0), (90, 0)], ground)
+    A, IN = np.array(r["axis"]), np.array(r["inward"])
+    assert np.allclose(A[:, 1] + IN[:, 1] * 1.8, 0, atol=1e-6)             # centred on the map's line, straight
+    s0, s1 = r["supports"]
+    assert abs(A[s0, 2] - A[s1, 2]) < 1e-6                                  # both span ends at one level
+    mid = (s0 + s1) // 2
+    assert abs(A[mid, 2] - A[s0, 2] - 4.0) < .2                             # rise = span / 20
+    assert A[s0, 3] > 1.0 and r["piers"] == [] and len(r["abutments"]) == 2   # clear of the higher bank, no river piers

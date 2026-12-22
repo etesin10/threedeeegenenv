@@ -207,8 +207,23 @@ def _measure_exterior(c: Ctx, an: dict) -> dict:
     e = exterior.build(P, vision.focal_px(P), dets, cfg, img, c.log)
     if (c.entry / "location.json").exists():          # a real place: real ground for kilometres around, from an elevation model
         import terrain
-        e["exterior"]["dem"] = terrain.build(e, read_json(c.entry / "location.json"), c.output / "terrain", c.log)
-        e["exterior"]["backdrops"] = [b for b in e["exterior"]["backdrops"] if b["kind"] != "mountain"]   # the mountains are ground now
+        loc = read_json(c.entry / "location.json")
+        x = e["exterior"]
+        x["dem"] = terrain.build(e, loc, c.output / "terrain", c.log)
+        # a level for a game, not a picture: real ground everywhere, no cut-outs of the photo (cards, projected ground,
+        # facades), and what stays from the photo stands on the real ground
+        ground = terrain.ground_at(x["dem"])
+        x["game"], x["backdrops"], x["buildings"], x["slabs"] = True, [], [], []
+        ends = x["dem"].get("bridge_ends_xy")
+        if ends and len(ends) == 2 and x.get("bridges"):
+            x["bridges"] = [exterior.mapped_bridge(x["bridges"][0], cfg.get("bridge_params") or {}, ends, ground)]
+            c.log(f"  bridge: from the map, {x['bridges'][0]['known']['deck_length_m']} m, banks at {x['bridges'][0]['known']['banks_m']} m")
+            A = np.array(x["bridges"][0]["axis"])
+            w_ = x["bridges"][0]["width"] / 2 * np.array(x["bridges"][0]["inward"][0])
+            terrain.embank(x["dem"], c.output / "terrain", [(*(A[i, :2] + w_), A[i, 2] - .3) for i in (0, -1)], c.log)
+            ground = terrain.ground_at(x["dem"])
+        for o in e["objects"]:
+            o["pos"][2] = float(ground(o["pos"][0], o["pos"][1]))
     e["camera"], e["name"], e["render"] = geo.blender_camera_matrix(e["frame"]), c.name, c.cfg["render"]
     sky = np.zeros(img.shape[:2], bool)
     for d in dets:
@@ -554,13 +569,10 @@ def _exterior_materials(c: Ctx, e: dict, img) -> dict:
         M["bridge_deck"] = c.bib.family("boards", [.50, .48, .45], d)
         M["bridge_haunch"] = {"color": b.get("haunch_color", [.30, .15, .08]), "metal": .5, "rough": .7}     # weathering steel
     if x.get("dem"):                                  # the far ground: tiles for a large scale, in the usual colors of each layer
-        M["dem_water"] = {"color": col.get("water", [.2, .35, .38]), "rough": .2}
-        M["dem_gravel"] = c.bib.family("gravel", [.55, .52, .47], d)
-        M["dem_grass"] = c.bib.family("lawn", [.33, .40, .22], d)
-        M["dem_forest"] = c.bib.family("lawn", [.12, .19, .11], d)
-        M["dem_rock"] = c.bib.family("rock", [.50, .49, .47], d)
-        for k in ("dem_gravel", "dem_grass", "dem_forest", "dem_rock"):
-            M[k] = {**M[k], "scale_m": M[k].get("scale_m", 2.0) * 12}      # seen from far away: a bigger repeat hides the tiling
+        M["dem_water"] = {"color": [.13, .24, .24], "rough": .08}          # glacial green, not what the photo measured
+        # seen from hundreds of metres a tiled photo texture turns pale and repetitive: flat colors of the valley, rough
+        for n, col_ in (("gravel", [.36, .34, .30]), ("grass", [.16, .21, .09]), ("forest", [.07, .10, .05]), ("rock", [.30, .29, .27])):
+            M[f"dem_{n}"] = {"color": col_, "rough": .95, "scale_m": 40.0}
         M["bridge_rail"] = {"color": [.62, .63, .65], "metal": 1.0, "rough": .35}
     for b in x.get("backdrops", []):              # far away: the photo itself, glowing like the view through a window
         if "ridge" in b:                           # without photo pixels: rock or forest in the measured color

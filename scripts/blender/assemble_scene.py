@@ -163,7 +163,8 @@ def room_():
 
 if EXT:
     import exterior_bl
-    exterior_bl.terrain(E, arch, MATS, BOXES)
+    if not E["exterior"].get("game"):                 # in a game level the real ground replaces the photo's
+        exterior_bl.terrain(E, arch, MATS, BOXES)
     exterior_bl.buildings(E, arch, put, MATS, BOXES)
     exterior_bl.terrain_dem(E, arch, MATS, BOXES)
     if not BOXES:

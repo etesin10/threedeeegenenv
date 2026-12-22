@@ -789,11 +789,30 @@ def _known_bridge(b: dict, k: dict, v: View) -> dict:
     d = P0[far] - P0[near]
     measured = float(np.linalg.norm(d))
     d /= max(measured, 1e-6)
+    if k.get("direction_xy"):                          # given (from a map): the same way along, from the near end
+        g = np.asarray(k["direction_xy"], float)
+        g /= np.linalg.norm(g)
+        d = g if g @ d >= 0 else -g
     span = float(k.get("span_m", measured))
+    start, z_end = P0[near].copy(), float(A[near, 2])
+    if k.get("direction_xy") and far != near:
+        # the photo is right about where each end is seen (its rays), the map about direction and length: slide both ends
+        # along their rays (depth is what one photo gets wrong) until they are `span` apart in that direction
+        r1, r2 = P0[near] - cam, P0[far] - cam
+        try:
+            t1, t2 = np.linalg.solve(np.column_stack([-r1, r2]), span * d)
+        except np.linalg.LinAlgError:
+            t1 = t2 = -1
+        if .4 < t1 < 2.5 and .4 < t2 < 2.5:
+            zc = float(v.frame["t"][2])
+            start, z_end = cam + t1 * r1, zc + t1 * (z_end - zc)
+            if kept is not None:
+                sh = start - P0[near]
+                kept = {**kept, "columns": [{**c_, "xy": (np.asarray(c_["xy"]) + sh).round(3).tolist()} for c_ in kept["columns"]]}
+            b["depth_fix"] = [round(float(t1), 3), round(float(t2), 3)]
     N = int(np.clip(span / 1.5, 16, 90))
     s = np.linspace(0, 1, N)
-    a = P0[near] + (s * span)[:, None] * d if k.get("plan", "straight") == "straight" else P0[near] + (P0[far] - P0[near]) * (s * span / measured)[:, None]
-    z_end = float(A[near, 2])
+    a = start + (s * span)[:, None] * d if k.get("plan", "straight") == "straight" else start + (P0[far] - P0[near]) * (s * span / measured)[:, None]
     rise = span * float(k.get("rise_to_span", 0)) if k.get("rise_to_span") else float(np.ptp(A[:, 2]))
     deck = z_end + 4 * rise * s * (1 - s)                               # a shallow parabolic arch
     depth_mid = span / float(k["span_to_depth"]) if k.get("span_to_depth") else float(np.median(A[:, 2] - A[:, 3]))
@@ -813,7 +832,7 @@ def _known_bridge(b: dict, k: dict, v: View) -> dict:
     ia, ib = nb, nb + N - 1                                             # the abutments' samples
     if nb:
         t_ = np.linspace(back, 0, nb + 1)[:-1]
-        a = np.vstack([P0[near] - t_[:, None] * d, a])
+        a = np.vstack([start - t_[:, None] * d, a])
         deck = np.concatenate([z_end - .02 * t_, deck])
         bottom = np.concatenate([z_end - .02 * t_ - deck_t - depth_end, bottom])
         s = np.concatenate([-t_ / span, s])
@@ -1018,3 +1037,86 @@ def scale_instances(e: dict, models: dict[str, list[float]]) -> None:
         b = models.get(o["asset"])
         if b and o["route"] == "template":
             o["scale3"] = [float(np.clip(x / max(y, 1e-3), .2, 5)) for x, y in zip(o["size"], b)]
+
+
+def mapped_bridge(b: dict, k: dict, ends, ground) -> dict:
+    """The bridge as the map and the document give it, for a game level: straight between its two ends on the map,
+    level across, a symmetric arch, the span centred between the banks, abutments on the real ground (`ground(x, y)`)
+    and approaches down to the bank where the map's deck is longer than the span. The photo keeps only the style."""
+    E0, E1 = np.asarray(ends[0], float), np.asarray(ends[1], float)
+    L = float(np.linalg.norm(E1 - E0))
+    d = (E1 - E0) / L
+    span = min(float(k.get("span_m", L)), L)
+    m = (E0 + E1) / 2
+    A0, A1 = m - d * span / 2, m + d * span / 2
+    w = float(k.get("width_m", b["width"]))
+    n_ = np.array([-d[1], d[0]])
+
+    def bank(p, out):
+        """Ground just inland of an abutment."""
+        q = np.array([p + out * x for x in (2.0, 4.0, 6.0, 8.0)])
+        return float(np.median(ground(q[:, 0], q[:, 1])))
+    b0, b1 = bank(A0, -d), bank(A1, d)
+    rise = span * float(k.get("rise_to_span", .05))
+    depth_mid = span / float(k.get("span_to_depth", 65))
+    depth_end = depth_mid * float(k.get("end_depth_factor", 2.2))
+    deck_t = float(k.get("deck_thickness_m", .25))
+    deck_end = max(b0, b1) + depth_end + deck_t + float(k.get("bearing_m", .5))     # both ends level: the arch is symmetric
+    N = int(np.clip(span / 1.5, 16, 90))
+    s = np.linspace(0, 1, N)
+    a = A0 + (s * span)[:, None] * d
+    deck = deck_end + 4 * rise * s * (1 - s)
+    u = 1 - np.abs(2 * s - 1)
+    steps = int(k.get("girder_steps", 0))
+    q = np.ceil(np.clip(u / .6, 0, 1) * steps) / steps if steps else np.clip(u / .6, 0, 1)
+    bottom = deck - deck_t - (depth_end + (depth_mid - depth_end) * q)
+    ia, ib = 0, N - 1
+    pre, post = [], []                                 # approaches: from the abutment down to the bank, shallow girder
+    for E, A, sgn, bk in ((E0, A0, -1, b0), (E1, A1, 1, b1)):
+        La = float(np.linalg.norm(E - A))
+        if La < 1.5:
+            continue
+        nb = max(2, int(La / 1.5))
+        for j in range(1, nb + 1):
+            f = j / nb
+            p = A + sgn * d * La * f
+            dk = deck_end - float(k.get("approach_slope", .05)) * La * f      # walkable: the ground comes up to meet it (embankment)
+            (pre if sgn < 0 else post).append((p, dk, dk - deck_t - .7))
+    pre = pre[::-1]
+    if pre:
+        a = np.vstack([[p for p, _, _ in pre], a])
+        deck = np.concatenate([[x for _, x, _ in pre], deck])
+        bottom = np.concatenate([[x for _, _, x in pre], bottom])
+        ia, ib = len(pre), len(pre) + N - 1
+    if post:
+        a = np.vstack([a, [p for p, _, _ in post]])
+        deck = np.concatenate([deck, [x for _, x, _ in post]])
+        bottom = np.concatenate([bottom, [x for _, _, x in post]])
+    a = a - n_ * w / 2                                  # the axis is the near edge: the map's line is the middle
+    inward = np.tile(n_, (len(a), 1))
+    cap = k.get("abutment", {})
+    Lc, H = float(cap.get("length_m", 4.0)), float(cap.get("height_m", 1.6))
+    abut, haunches = [], []
+    for i, other, bk in ((ia, ib, b0), (ib, ia, b1)):
+        out = (a[i] - a[other]) / np.linalg.norm(a[i] - a[other])
+        centre = a[i] + n_ * w / 2 + out * Lc * .1
+        g = float(ground(centre[0], centre[1]))
+        z1 = max(min(float(bottom[i]) - float(k.get("haunch_height_m", 1.2)), g + H), g + .3)
+        abut.append({"xy": centre.round(3).tolist(), "along": n_.round(4).tolist(), "half": [w / 2 + .6, Lc / 2], "z0": round(g - 1.5, 2),
+                     "z1": round(z1, 2), "piles": [{"xy": (centre + n_ * o).round(3).tolist(), "r": float(cap.get("pile_radius_m", .45)),
+                                                     "z0": round(g - 3.0, 2)} for o in (-w / 4, w / 4)] if z1 - g > 2.5 else []})
+        hl = float(k.get("haunch_length_m", 6.0))
+        arc = np.linalg.norm(a - a[i], axis=1)
+        inner = [j for j in range(len(a)) if (j - i) * (other - i) > 0 and arc[j] <= hl] or [i]
+        haunches.append({"i0": min(i, max(inner, key=lambda j: arc[j])), "i1": max(i, max(inner, key=lambda j: arc[j])), "end": i, "z0": round(z1, 2)})
+    b = {**b}
+    b.update(axis=np.column_stack([a, deck, bottom]).round(3).tolist(), inward=inward.round(4).tolist(), width=w, piers=[], abutments=abut,
+             haunches=haunches, girders=float(k.get("girder_width_m", .7)), bracing=bool(k.get("bracing", True)),
+             rail_lean_deg=float(k.get("rail_lean_deg", 0)), rail_top=k.get("rail_top", "steel"), stepped=bool(steps), supports=[ia, ib],
+             known={"source": "map (OpenStreetMap) + bridge.json", "span_m": span, "deck_length_m": round(L, 1), "rise_m": round(rise, 2),
+                    "banks_m": [round(b0, 2), round(b1, 2)]},
+             ends=[{"xy": a[i].round(3).tolist(), "ground": round(float(ground(a[i, 0], a[i, 1])), 2)} for i in (0, len(a) - 1)])
+    b.pop("depth_fix", None)
+    if k.get("haunch_color"):
+        b["haunch_color"] = k["haunch_color"]
+    return b

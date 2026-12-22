@@ -267,15 +267,29 @@ def terrain_dem(E, arch, mats, boxes):
         return
     X, Y, Z, L = np.array(g["x"]), np.array(g["y"]), np.array(g["z"], float), np.array(g["layer"])
     lim = E.get("limits") or {}
-    if lim:                                          # the near terrain comes from the photo: the model's ground stays below it
+    if lim and not E["exterior"].get("game"):        # the near terrain comes from the photo: the model's ground stays below it
         inside = (X[None, :] > lim["x0"] - 5) & (X[None, :] < lim["x1"] + 5) & (Y[:, None] > lim["y0"] - 5) & (Y[:, None] < lim["y1"] + 5)
         Z = np.where(inside, np.minimum(Z - 2.0, -.6), Z)
-    GX, GY = np.meshgrid(X, Y)                      # rows: Y, columns: X
-    V = np.stack([GX, GY, Z], -1).reshape(-1, 3)
-    nx = len(X)
-    I = np.arange(len(Y) - 1)[:, None] * nx + np.arange(nx - 1)[None]
-    F = np.stack([I, I + 1, I + nx + 1, I + nx], -1)
-    C = L[:-1, :-1]
+    fine = E["exterior"]["dem"].get("fine")
+    parts = [(X, Y, Z, L)] + ([(np.array(fine["x"]), np.array(fine["y"]), np.array(fine["z"], float), np.array(fine["layer"]))] if fine else [])
+    Vs, Fs, Cs, base = [], [], [], 0
+    for j, (x_, y_, z_, l_) in enumerate(parts):
+        GX, GY = np.meshgrid(x_, y_)                  # rows: Y, columns: X
+        nx = len(x_)
+        I = np.arange(len(y_) - 1)[:, None] * nx + np.arange(nx - 1)[None]
+        F = np.stack([I, I + 1, I + nx + 1, I + nx], -1).reshape(-1, 4)
+        C = l_[:-1, :-1].reshape(-1)
+        if j == 0 and fine:                           # the coarse grid leaves a hole where the fine one goes
+            fx, fy = (fine["x"][0], fine["x"][-1]), (fine["y"][0], fine["y"][-1])
+            cx = (GX.reshape(-1)[F[:, 0]] + GX.reshape(-1)[F[:, 2]]) / 2
+            cy = (GY.reshape(-1)[F[:, 0]] + GY.reshape(-1)[F[:, 2]]) / 2
+            out = ~((cx > fx[0] + 15) & (cx < fx[1] - 15) & (cy > fy[0] + 15) & (cy < fy[1] - 15))
+            F, C = F[out], C[out]
+        Vs.append(np.stack([GX, GY, z_], -1).reshape(-1, 3))
+        Fs.append(F + base)
+        Cs.append(C)
+        base += len(Vs[-1])
+    V, F, C = np.vstack(Vs), np.vstack(Fs), np.concatenate(Cs)
     for k, n in enumerate(DEM_LAYERS):
         f = F[C == k]
         if not len(f):
