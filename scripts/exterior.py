@@ -766,7 +766,7 @@ def _ridge(m, v: View, depth: float, n: int = 48) -> list[list[float]]:
     us = np.linspace(cols.min(), cols.max(), min(n, len(cols))).astype(int)
     top = np.array([np.argmax(m[:, u]) for u in us])
     p = ray_plane(us.astype(float), top.astype(float), v.c, 1, depth)
-    z = ndimage.uniform_filter1d(np.maximum(p[:, 2], 1.0), 3, mode="nearest")
+    z = ndimage.uniform_filter1d(ndimage.median_filter(np.maximum(p[:, 2], 1.0), 9, mode="nearest"), 3, mode="nearest")  # narrow peaks (a tree top caught in the mask) go: a mountain crest is wide
     z[[0, -1]] = np.minimum(z[[0, -1]], .3 * z.max())     # the ends come down instead of stopping as a cliff
     return np.column_stack([p[:, 0], z]).round(2).tolist()
 
