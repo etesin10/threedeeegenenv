@@ -158,7 +158,7 @@ def build(P: np.ndarray, f: float, dets: list[dict], cfg: dict, img: np.ndarray,
     clutter = union(*[t for t, x in VOCABULARY.items() if x[2] in ("car", "plant", "rock", "post")])
     openings = [d for d in dets if d["obj"]["category"] == "opening"]
     buildings = [b for i, d in enumerate(eds[:6]) if (b := _building(d, v, openings, clutter, principal=i == 0, n=i))]
-    bridges = [b for i, d in enumerate(d for d in dets if d["obj"]["category"] == "bridge") if (b := _bridge(d, v, i))]
+    bridges = [b for i, d in enumerate(d for d in dets if d["obj"]["category"] == "bridge") if (b := _bridge(d, v, i, cfg.get("bridge_params")))]
     structure = union(*[t for t, x in VOCABULARY.items() if x[2] == "far"])    # a "bridge" that did not hold up as one is ground again
     for b in bridges:
         structure |= geo.load_mask(b["mask"])
@@ -703,7 +703,7 @@ def _fit_upper(t, z, deg=2):
     return c
 
 
-def _bridge(d, v: View, n: int) -> dict | None:
+def _bridge(d, v: View, n: int, known: dict | None = None) -> dict | None:
     """Bridge seen from the side: its near edge is measured column by column (railing top, girder bottom, piers below)."""
     m = geo.load_mask(d["mask"])
     x0, _, x1, _ = (int(a) for a in d["bbox"])
@@ -756,8 +756,131 @@ def _bridge(d, v: View, n: int) -> dict | None:
         p_["cap_z0"] = round(min(p_["cap_z0"], p_["cap_z1"] - .4), 2)
     fascia = mt.mask_color(v.img, band & m & ~pier_px) if (band & m & ~pier_px).sum() > 100 else [.45, .2, .12]
     pier_color = mt.mask_color(v.img, pier_px) if pier_px.sum() > 60 else [.55, .55, .53]
-    return {"id": f"bridge{n}", "mask": d["mask"], "axis": np.column_stack([P, deck, bottom]).round(3).tolist(), "inward": inward.round(4).tolist(),
-            "width": BRIDGE_WIDTH, "rail": RAIL_HEIGHT, "piers": piers, "fascia_color": fascia, "pier_color": pier_color}
+    order = np.argsort(t)
+    raw = np.clip(np.interp(T, t[order], ndimage.median_filter(A[order, 4], 3, mode="nearest")), upper - 1.5, upper)
+    soffit = _steps(raw)
+    if soffit is not None:
+        bottom = soffit                                # a glulam girder deepened in steps over the piers
+    ends = [{"xy": P[i].round(3).tolist(), "out": (-tan[i] / max(np.linalg.norm(tan[i]), 1e-6) * (1 if i == 0 else -1)).round(4).tolist(),
+             "ground": round(float(v.z(P[i, 1])), 2)} for i in (0, len(P) - 1)]
+    b = {"id": f"bridge{n}", "mask": d["mask"], "axis": np.column_stack([P, deck, bottom]).round(3).tolist(), "inward": inward.round(4).tolist(),
+         "width": BRIDGE_WIDTH, "rail": RAIL_HEIGHT, "piers": piers, "fascia_color": fascia, "pier_color": pier_color,
+         "stepped": soffit is not None, "ends": ends}
+    return _known_bridge(b, known, v) if known else b
+
+
+def _known_bridge(b: dict, k: dict, v: View) -> dict:
+    """Rebuilds a measured bridge with published dimensions (bridge.json next to the photo).
+
+    The photo still gives where it stands, its direction and the near end; the document gives the shape:
+    span, arch rise, girder depth and steps, width, abutments. Every value missing from the file stays as measured."""
+    A, IN = np.array(b["axis"]), np.array(b["inward"])
+    P0 = A[:, :2]
+    cam = np.asarray(v.frame["t"])[:2]
+    near = 0 if np.linalg.norm(P0[0] - cam) <= np.linalg.norm(P0[-1] - cam) else len(P0) - 1    # MoGe is best close to the camera
+    far = len(P0) - 1 - near
+    sup = sorted(p["i"] for p in b["piers"])          # with a clear span, what holds it up at the banks are the abutments
+    kept = None
+    if sup and abs(sup[0 if near == 0 else -1] - near) < .2 * len(P0):
+        near = sup[0 if near == 0 else -1]
+        kept = next(p for p in b["piers"] if p["i"] == near)     # seen up close: its measured columns and cap stay
+    if len(sup) >= 2:
+        far = sup[-1] if near == sup[0] else sup[0]
+    d = P0[far] - P0[near]
+    measured = float(np.linalg.norm(d))
+    d /= max(measured, 1e-6)
+    span = float(k.get("span_m", measured))
+    N = int(np.clip(span / 1.5, 16, 90))
+    s = np.linspace(0, 1, N)
+    a = P0[near] + (s * span)[:, None] * d if k.get("plan", "straight") == "straight" else P0[near] + (P0[far] - P0[near]) * (s * span / measured)[:, None]
+    z_end = float(A[near, 2])
+    rise = span * float(k.get("rise_to_span", 0)) if k.get("rise_to_span") else float(np.ptp(A[:, 2]))
+    deck = z_end + 4 * rise * s * (1 - s)                               # a shallow parabolic arch
+    depth_mid = span / float(k["span_to_depth"]) if k.get("span_to_depth") else float(np.median(A[:, 2] - A[:, 3]))
+    depth_end = depth_mid * float(k.get("end_depth_factor", 2.2))
+    steps = int(k.get("girder_steps", 0))
+    u = 1 - np.abs(2 * s - 1)                                           # 0 at the ends, 1 at mid-span
+    taper = depth_end + (depth_mid - depth_end) * np.clip(u / .6, 0, 1)   # deepest at the abutments
+    if steps:
+        q = np.ceil(np.clip(u / .6, 0, 1) * steps) / steps            # constant depth between steps
+        taper = depth_end + (depth_mid - depth_end) * q
+    deck_t = float(k.get("deck_thickness_m", .25))
+    bottom = deck - deck_t - taper
+    # beyond the near abutment the photo still shows deck (the approach, off the measured span): it goes on, as deep as the end
+    back = float(np.linalg.norm(P0[0 if near < len(P0) / 2 else -1] - P0[near]))
+    back = float(k.get("approach_m", back))
+    nb = int(round(back / 1.5)) if back > 1.0 else 0
+    ia, ib = nb, nb + N - 1                                             # the abutments' samples
+    if nb:
+        t_ = np.linspace(back, 0, nb + 1)[:-1]
+        a = np.vstack([P0[near] - t_[:, None] * d, a])
+        deck = np.concatenate([z_end - .02 * t_, deck])
+        bottom = np.concatenate([z_end - .02 * t_ - deck_t - depth_end, bottom])
+        s = np.concatenate([-t_ / span, s])
+    if near > len(P0) / 2:                                              # keep the photo's order along the bridge
+        a, s, deck, bottom = a[::-1], s[::-1], deck[::-1], bottom[::-1]
+        ia, ib = len(a) - 1 - ib, len(a) - 1 - ia
+    tan = np.gradient(a, axis=0)
+    inward = np.stack([-tan[:, 1], tan[:, 0]], 1) / np.maximum(np.linalg.norm(tan, axis=1), 1e-6)[:, None]
+    inward *= np.sign(((a - cam) * inward).sum(1, keepdims=True) + 1e-9)
+    w = float(k.get("width_m", b["width"]))
+    abut, haunches = [], []
+    piers = []
+    for i, other in ((ia, ib), (ib, ia)):
+        if kept is not None and i == (ib if near > len(P0) / 2 else ia):
+            p_ = {**kept, "i": int(i)}
+            p_["cap_z1"] = round(min(p_["cap_z1"], float(bottom[i])), 2)
+            p_["cap_z0"] = round(min(p_["cap_z0"], p_["cap_z1"] - .4), 2)
+            piers.append(p_)
+            continue
+        out = (a[i] - a[other]) / max(np.linalg.norm(a[i] - a[other]), 1e-6)
+        g = float(v.z(a[i, 1]))
+        top = float(bottom[i])
+        cap = k.get("abutment", {})
+        L, H = float(cap.get("length_m", 4.0)), float(cap.get("height_m", 1.6))
+        centre = a[i] + inward[i] * w / 2 + out * L * .1
+        z1 = min(top - float(k.get("haunch_height_m", 1.2)), g + H)
+        abut.append({"xy": centre.round(3).tolist(), "along": inward[i].round(4).tolist(), "half": [w / 2 + .6, L / 2], "z0": round(g - 1.0, 2), "z1": round(z1, 2),
+                     "piles": [{"xy": (centre + inward[i] * o).round(3).tolist(), "r": float(cap.get("pile_radius_m", .45)), "z0": round(g - 2.0, 2)}
+                               for o in (-w / 4, w / 4)] if z1 - g > 2.5 else []})
+        hl = float(k.get("haunch_length_m", 6.0))
+        arc = np.linalg.norm(a - a[i], axis=1)
+        inner = [j for j in range(len(a)) if (j - i) * (other - i) > 0 and arc[j] <= hl] or [i]
+        j = max(inner, key=lambda j: arc[j])
+        haunches.append({"i0": min(i, j), "i1": max(i, j), "end": i, "z0": round(z1, 2)})
+    N = len(a)
+    b.update(axis=np.column_stack([a, deck, bottom]).round(3).tolist(), inward=inward.round(4).tolist(), width=w, piers=piers, abutments=abut,
+             haunches=haunches, girders=float(k.get("girder_width_m", .7)), bracing=bool(k.get("bracing", True)),
+             rail_lean_deg=float(k.get("rail_lean_deg", 0)), rail_top=k.get("rail_top", "steel"), stepped=bool(steps),
+             known={"source": k.get("source", "bridge.json"), "span_m": span, "measured_span_m": round(measured, 1), "rise_m": round(rise, 2)},
+             ends=[{"xy": a[i].round(3).tolist(), "ground": round(float(v.z(a[i, 1])), 2)} for i in (0, N - 1)], supports=[ia, ib])
+    if k.get("haunch_color"):
+        b["haunch_color"] = k["haunch_color"]
+    return b
+
+
+def _steps(z, tol=.18, min_len=2):
+    """Piecewise-constant fit of the girder underside: the stepped haunches of a timber girder.
+    None when the underside is smooth (one or two levels) or noisy (too many)."""
+    segs, cur = [], [0]
+    for i in range(1, len(z)):
+        if abs(z[i] - np.median(z[cur])) <= tol:
+            cur.append(i)
+        else:
+            segs.append(cur)
+            cur = [i]
+    segs.append(cur)
+    merged = []
+    for s in segs:                                     # a one-sample blip is noise: it joins the previous level
+        if merged and len(s) < min_len:
+            merged[-1] += s
+        else:
+            merged.append(s)
+    out = np.concatenate([np.full(len(s), np.median(z[s])) for s in merged])
+    levels = len(merged)
+    if levels < 3 or levels > len(z) / 3 or np.ptp(out) < .3:
+        return None
+    return out
 
 
 def _ridge(m, v: View, depth: float, n: int = 48) -> list[list[float]]:

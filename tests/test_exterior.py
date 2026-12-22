@@ -157,3 +157,42 @@ def test_girder_bottom_ignores_what_hangs_below():
     z = -.002 * t ** 2 + 2.0
     z[5:20] -= 3.0                                        # a pier and its cap, joined to the girder in the mask
     assert np.allclose(np.polyval(X._fit_upper(t, z), t), -.002 * t ** 2 + 2.0, atol=.1)
+
+
+def test_steps_find_the_levels_of_a_stepped_girder_and_ignore_a_smooth_one():
+    z = np.concatenate([np.full(6, -2.0), np.full(8, -1.4), np.full(10, -.9), np.full(8, -1.4), np.full(6, -2.0)])
+    s = X._steps(z + np.random.default_rng(0).normal(0, .03, len(z)))
+    assert s is not None and len(np.unique(np.round(s, 1))) == 3
+    assert X._steps(np.linspace(-1.2, -1.0, 40)) is None
+
+
+class _FlatView:
+    frame = {"t": [0.0, 0.0, 1.7]}
+
+    def z(self, y):
+        return 0.0 * np.asarray(y)
+
+
+def test_known_bridge_takes_span_rise_and_depth_from_the_document():
+    P = np.column_stack([np.linspace(-20, 25, 30), np.full(30, 40.0)])
+    b = {"axis": np.column_stack([P, np.full(30, 4.0), np.full(30, 2.5)]).tolist(), "inward": [[0, 1]] * 30, "width": 3.6,
+         "piers": [], "rail": 1.1}
+    k = {"span_m": 80, "rise_to_span": .05, "span_to_depth": 65, "girder_steps": 3}
+    r = X._known_bridge(b, k, _FlatView())
+    A = np.array(r["axis"])
+    assert abs(np.linalg.norm(A[-1, :2] - A[0, :2]) - 80) < .5
+    assert abs((A[:, 2].max() - A[[0, -1], 2].max()) - 4.0) < .2          # rise = span / 20
+    mid = len(A) // 2
+    assert abs(A[mid, 2] - .25 - A[mid, 3] - 80 / 65) < .05                # depth at mid-span = span / 65
+    assert (A[0, 2] - A[0, 3]) > 1.8 * (A[mid, 2] - A[mid, 3])             # deeper at the ends
+    assert len(r["abutments"]) == 2 and r["piers"] == []
+
+
+def test_terrain_frame_turns_the_scene_so_the_bridge_and_the_view_match_the_map():
+    import terrain
+    s = {"exterior": {"bridges": [{"axis": [[-10, 50, 0, 0], [10, 50, 0, 0]]}]}}      # the bridge runs across the photo
+    f = terrain.frame(s, {"bearing_deg": 90, "view_bearing_deg": 0})               # really west-east, and the photo looks north
+    R = terrain._rot(f["angle"])
+    assert np.allclose(R @ [0, 1], [0, 1], atol=1e-6) and np.allclose(R @ [1, 0], [1, 0], atol=1e-6)
+    f = terrain.frame(s, {"bearing_deg": 0, "view_bearing_deg": 90})              # north-south, the photo looks east
+    assert np.allclose(terrain._rot(f["angle"]) @ [0, 1], [1, 0], atol=1e-6)

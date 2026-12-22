@@ -202,7 +202,13 @@ def _measure_exterior(c: Ctx, an: dict) -> dict:
     c.comfy.free_memory()
     dets = exterior.assign(dets, an["objects"])
     img = c.img()
-    e = exterior.build(P, vision.focal_px(P), dets, c.cfg, img, c.log)
+    known = c.entry / "bridge.json"                 # published dimensions of a real bridge win over what one photo measures
+    cfg = {**c.cfg, "bridge_params": read_json(known)} if known.exists() else c.cfg
+    e = exterior.build(P, vision.focal_px(P), dets, cfg, img, c.log)
+    if (c.entry / "location.json").exists():          # a real place: real ground for kilometres around, from an elevation model
+        import terrain
+        e["exterior"]["dem"] = terrain.build(e, read_json(c.entry / "location.json"), c.output / "terrain", c.log)
+        e["exterior"]["backdrops"] = [b for b in e["exterior"]["backdrops"] if b["kind"] != "mountain"]   # the mountains are ground now
     e["camera"], e["name"], e["render"] = geo.blender_camera_matrix(e["frame"]), c.name, c.cfg["render"]
     sky = np.zeros(img.shape[:2], bool)
     for d in dets:
@@ -545,7 +551,16 @@ def _exterior_materials(c: Ctx, e: dict, img) -> dict:
     for b in x.get("bridges", []):                 # CC0 wood and concrete in the colors of the photo
         M["bridge_fascia"] = c.bib.family("wood", b["fascia_color"], d)
         M["bridge_pier"] = c.bib.family("concrete", b.get("pier_color", [.55, .55, .53]), d)
-        M["bridge_deck"] = {"color": [.55, .53, .50], "rough": .85}
+        M["bridge_deck"] = c.bib.family("boards", [.50, .48, .45], d)
+        M["bridge_haunch"] = {"color": b.get("haunch_color", [.30, .15, .08]), "metal": .5, "rough": .7}     # weathering steel
+    if x.get("dem"):                                  # the far ground: tiles for a large scale, in the usual colors of each layer
+        M["dem_water"] = {"color": col.get("water", [.2, .35, .38]), "rough": .2}
+        M["dem_gravel"] = c.bib.family("gravel", [.55, .52, .47], d)
+        M["dem_grass"] = c.bib.family("lawn", [.33, .40, .22], d)
+        M["dem_forest"] = c.bib.family("lawn", [.12, .19, .11], d)
+        M["dem_rock"] = c.bib.family("rock", [.50, .49, .47], d)
+        for k in ("dem_gravel", "dem_grass", "dem_forest", "dem_rock"):
+            M[k] = {**M[k], "scale_m": M[k].get("scale_m", 2.0) * 12}      # seen from far away: a bigger repeat hides the tiling
         M["bridge_rail"] = {"color": [.62, .63, .65], "metal": 1.0, "rough": .35}
     for b in x.get("backdrops", []):              # far away: the photo itself, glowing like the view through a window
         if "ridge" in b:                           # without photo pixels: rock or forest in the measured color
@@ -972,13 +987,25 @@ def layout_unreal(e: dict, root: Path) -> dict:
     arch = root / "objects" / "architecture" / "SM_architecture.glb"
     room = [{"name": "architecture", "asset": "SM_architecture", "kind": "architecture", "fbx": rel(arch.with_suffix(".fbx")), "glb": rel(arch),
             "position": [0.0, 0.0, 0.0], "rotation": {"pitch": 0.0, "yaw": 0.0, "roll": 0.0}, "scale": 1.0}] if arch.exists() else []
+    ter = root / "objects" / "terrain" / "SM_terrain.glb"
+    if ter.exists():                                   # the elevation model's ground: placed only if the level has no Landscape
+        room.append({"name": "terrain", "asset": "SM_terrain", "kind": "terrain", "fbx": rel(ter.with_suffix(".fbx")), "glb": rel(ter),
+                     "position": [0.0, 0.0, 0.0], "rotation": {"pitch": 0.0, "yaw": 0.0, "roll": 0.0}, "scale": 1.0})
+    dem = (e.get("exterior") or {}).get("dem") or {}
+    extra = {}
+    if dem:
+        t = root / "terrain"
+        extra["landscape"] = {**dem["unreal"], "heightmap": "terrain/heightmap.png", "layer_maps": {n: f"terrain/layer_{n}.png" for n in dem["unreal"]["layers"]},
+                              "verts": dem["verts"], "source": dem["source"]}
+        if (t / "foliage.json").exists() and (root / "objects/conifer/SM_conifer.glb").exists():
+            extra["foliage"] = {"file": "terrain/foliage.json", "glb": "objects/conifer/SM_conifer.glb", "asset": "SM_conifer"}
     return {"units": "cm", "axes": "Unreal: X=x, Y=-y, Z=z (left-handed); yaw in degrees", "name": e["name"],
             "room": {k: round(v * 100 * (-1 if k[0] == "y" else 1), 1) for k, v in e["limits"].items()} | {"ceiling": e["ceiling"] * 100},
             "objects": room + [{"name": o["instance"], "asset": f"SM_{o['asset']}", "kind": o["kind"], "fbx": rel(o.get("fbx")), "glb": rel(o.get("glb")),
                          "position": [round(o["pos"][0] * 100, 2), round(-o["pos"][1] * 100, 2), round(o["pos"][2] * 100, 2)],
                          "rotation": {"pitch": 0.0, "yaw": round(float(-np.degrees(o["rot"])), 2), "roll": 0.0}, "scale": [round(x, 4) for x in o["scale3"]] if o.get("scale3") else round(o.get("scale", 1.0), 4),
                          "size_cm": [round(x * 100, 1) for x in o["size"]]} for o in e["objects"]],
-            "exterior": bool(e.get("exterior")), "lights": unreal_lights(e),
+            "exterior": bool(e.get("exterior")), "lights": unreal_lights(e), **extra,
             "camera": {"position": [round(cam[0, 3] * 100, 2), round(-cam[1, 3] * 100, 2), round(cam[2, 3] * 100, 2)],
                        "rotation": {"pitch": round(float(np.degrees(np.arcsin(front[2]))), 2),
                                     "yaw": round(float(np.degrees(np.arctan2(-front[1], front[0]))), 2), "roll": 0.0},

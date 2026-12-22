@@ -165,6 +165,9 @@ if EXT:
     import exterior_bl
     exterior_bl.terrain(E, arch, MATS, BOXES)
     exterior_bl.buildings(E, arch, put, MATS, BOXES)
+    exterior_bl.terrain_dem(E, arch, MATS, BOXES)
+    if not BOXES:
+        exterior_bl.forest(E, MATS, collection_("Forest"))
     exterior_bl.bridges(E, arch)
     exterior_bl.backdrops(E, arch, BOXES)
 else:
@@ -230,7 +233,7 @@ W, H = E["W"], E["H"]
 cam.data.sensor_fit = "HORIZONTAL" if W >= H else "VERTICAL"
 cam.data.sensor_width = cam.data.sensor_height = 36.0
 cam.data.lens = E["f"] / max(W, H) * 36.0
-cam.data.clip_start, cam.data.clip_end = .02, 2000 if EXT else 100
+cam.data.clip_start, cam.data.clip_end = .02, (20000 if (E.get("exterior") or {}).get("dem") else 2000) if EXT else 100
 S.camera = cam
 
 # ------------------------------------------------------------------ lights
@@ -336,7 +339,10 @@ elif MODE == "render":
     bpy.ops.render.render(write_still=True)
     # identity map: flat color per object
     ids, previous = {}, {}
-    objs = [o for o in S.objects if o.type == "MESH"]
+    for o in S.objects:                                 # the instanced forest stays out of the identity map
+        if o.name.startswith(("forest", "conifer")):
+            o.hide_render = True
+    objs = [o for o in S.objects if o.type == "MESH" and not o.name.startswith(("forest", "conifer"))]
     for i, o in enumerate(objs):
         o.pass_index = i + 1
         group = o.name if o.name in C_OBJ.objects else o.data.materials[0].name
@@ -386,10 +392,29 @@ else:
     S.render.filepath = str(DST / "render_view2.png")
     bpy.ops.render.render(write_still=True)
     S.camera = cam
-    util.export([o for o in S.objects if o.type == "MESH"], DST / "scene.glb", DST / "scene.fbx")
+    util.export([o for o in S.objects if o.type == "MESH" and not o.name.startswith(("forest", "conifer"))], DST / "scene.glb", DST / "scene.fbx")
+    if "conifer_ref" in bpy.data.objects:            # the tree of the foliage, for Unreal
+        bpy.data.objects["conifer_ref"].hide_viewport = False
+        (DST / "objects" / "conifer").mkdir(parents=True, exist_ok=True)
+        util.export([bpy.data.objects["conifer_ref"]], DST / "objects/conifer/SM_conifer.glb", DST / "objects/conifer/SM_conifer.fbx")
     # the room as a single asset with origin at (0,0,0), to place it in Unreal together with the objects
     copies = []
+    terr = [o for o in C_ARCH.objects if o.name.startswith("SM_arq_terrain_")]
+    if terr:                                         # kilometres of ground: an asset of its own (in Unreal, or a Landscape instead)
+        copies = []
+        for o in terr:
+            k = o.copy()
+            k.data = o.data.copy()
+            S.collection.objects.link(k)
+            copies.append(k)
+        t = util.join(copies, "SM_terrain")
+        (DST / "objects" / "terrain").mkdir(parents=True, exist_ok=True)
+        util.export([t], DST / "objects/terrain/SM_terrain.glb", DST / "objects/terrain/SM_terrain.fbx")
+        bpy.data.meshes.remove(t.data)
+    copies = []
     for o in list(C_ARCH.objects):
+        if o.name.startswith("SM_arq_terrain_"):
+            continue
         k = o.copy()
         k.data = o.data.copy()
         S.collection.objects.link(k)

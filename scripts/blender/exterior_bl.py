@@ -1,5 +1,6 @@
 """Terrain, buildings, path and sky of exterior scenes. Used by assemble_scene.py."""
 import math
+from pathlib import Path
 
 import bmesh
 import bpy
@@ -256,33 +257,178 @@ def _prism(c, r, z0, z1, k=10):
     return V, F
 
 
+DEM_LAYERS = ("water", "gravel", "grass", "forest", "rock")
+
+
+def terrain_dem(E, arch, mats, boxes):
+    """The ground for kilometres around, from the elevation model; under the photo's own terrain it sinks out of the way."""
+    g = (E["exterior"].get("dem") or {}).get("grid")
+    if not g or boxes:
+        return
+    X, Y, Z, L = np.array(g["x"]), np.array(g["y"]), np.array(g["z"], float), np.array(g["layer"])
+    lim = E.get("limits") or {}
+    if lim:                                          # the near terrain comes from the photo: the model's ground stays below it
+        inside = (X[None, :] > lim["x0"] - 5) & (X[None, :] < lim["x1"] + 5) & (Y[:, None] > lim["y0"] - 5) & (Y[:, None] < lim["y1"] + 5)
+        Z = np.where(inside, np.minimum(Z - 2.0, -.6), Z)
+    GX, GY = np.meshgrid(X, Y)                      # rows: Y, columns: X
+    V = np.stack([GX, GY, Z], -1).reshape(-1, 3)
+    nx = len(X)
+    I = np.arange(len(Y) - 1)[:, None] * nx + np.arange(nx - 1)[None]
+    F = np.stack([I, I + 1, I + nx + 1, I + nx], -1)
+    C = L[:-1, :-1]
+    for k, n in enumerate(DEM_LAYERS):
+        f = F[C == k]
+        if not len(f):
+            continue
+        us, inv = np.unique(f, return_inverse=True)
+        m = f"dem_{n}"
+        o = _mesh(f"terrain_{n}", V[us], inv.reshape(-1, 4), V[us][:, :2] / (mats.get(m) or {}).get("scale_m", 20.0))
+        for p in o.data.polygons:
+            p.use_smooth = True
+        arch(o, f"terrain_{n}", m)
+
+
+def _conifer(name, H=20.0):
+    """A low-poly conifer, base at the origin, H tall: trunk and four stacked cones, in two materials."""
+    import bmesh
+    me = bpy.data.meshes.new(name)
+    bm = bmesh.new()
+    bmesh.ops.create_cone(bm, cap_ends=True, segments=6, radius1=.35, radius2=.2, depth=H * .3,
+                          matrix=Matrix.Translation((0, 0, H * .15)))
+    for f in bm.faces:
+        f.material_index = 1
+    for k in range(4):
+        z0 = H * (.18 + k * .19)
+        r = H * (.21 - k * .045)
+        bmesh.ops.create_cone(bm, cap_ends=True, segments=8, radius1=r, radius2=0, depth=H * .36,
+                              matrix=Matrix.Translation((0, 0, z0 + H * .18)))
+    bm.to_mesh(me)
+    bm.free()
+    o = bpy.data.objects.new(name, me)
+    return o
+
+
+def forest(E, mats, col):
+    """The trees of the elevation model's forest layer, as instances (geometry nodes): cheap to render by the hundred thousand.
+    Unreal gets the same instances as foliage (terrain/foliage.json)."""
+    f = ((E["exterior"].get("dem") or {}).get("forest") or {}).get("file")
+    if not f or not Path(f).exists():
+        return None
+    T = np.load(f)
+    tree = _conifer("conifer_ref", float((E["exterior"]["dem"].get("tree_height_m") or 20.0)))
+    for n, c in (("conifer_leaves", (.05, .09, .05)), ("conifer_bark", (.12, .08, .05))):
+        m = bpy.data.materials.get(n) or bpy.data.materials.new(n)
+        m.use_nodes = True
+        bs = m.node_tree.nodes.get("Principled BSDF")
+        bs.inputs["Base Color"].default_value = (*c, 1)
+        bs.inputs["Roughness"].default_value = .9
+        tree.data.materials.append(m)
+    col.objects.link(tree)
+    tree.hide_render = tree.hide_viewport = True
+    me = bpy.data.meshes.new("forest_points")
+    me.from_pydata([tuple(map(float, p)) for p in T[:, :3]], [], [])
+    for k, n in ((3, "yaw"), (4, "size")):
+        a = me.attributes.new(n, "FLOAT", "POINT")
+        a.data.foreach_set("value", (np.radians(T[:, 3]) if n == "yaw" else T[:, 4]).astype(np.float32))
+    o = bpy.data.objects.new("forest", me)
+    col.objects.link(o)
+    ng = bpy.data.node_groups.new("forest_instances", "GeometryNodeTree")
+    ng.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+    ng.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    N, L = ng.nodes, ng.links
+    gi, go = N.new("NodeGroupInput"), N.new("NodeGroupOutput")
+    inst, info = N.new("GeometryNodeInstanceOnPoints"), N.new("GeometryNodeObjectInfo")
+    yaw, size = N.new("GeometryNodeInputNamedAttribute"), N.new("GeometryNodeInputNamedAttribute")
+    yaw.data_type = size.data_type = "FLOAT"
+    yaw.inputs["Name"].default_value, size.inputs["Name"].default_value = "yaw", "size"
+    rot, e2r = N.new("ShaderNodeCombineXYZ"), N.new("FunctionNodeEulerToRotation")
+    info.inputs["Object"].default_value = tree
+    L.new(gi.outputs[0], inst.inputs["Points"])
+    L.new(info.outputs["Geometry"], inst.inputs["Instance"])
+    L.new(yaw.outputs["Attribute"], rot.inputs["Z"])
+    L.new(rot.outputs[0], e2r.inputs[0])
+    L.new(e2r.outputs[0], inst.inputs["Rotation"])
+    L.new(size.outputs["Attribute"], inst.inputs["Scale"])
+    L.new(inst.outputs[0], go.inputs[0])
+    mod = o.modifiers.new("forest", "NODES")
+    mod.node_group = ng
+    return o
+
+
+def _stepped(P, IN, deck, bottom):
+    """Samples along the bridge with a repeated one where the underside changes level, so the step is a vertical face."""
+    out = []
+    for i in range(len(P)):
+        out.append((P[i], IN[i], deck[i], bottom[i]))
+        if i + 1 < len(P) and abs(bottom[i + 1] - bottom[i]) > .05:
+            m, mi, md = (P[i] + P[i + 1]) / 2, (IN[i] + IN[i + 1]) / 2, (deck[i] + deck[i + 1]) / 2
+            out += [(m, mi, md, bottom[i]), (m, mi, md, bottom[i + 1])]
+    return out
+
+
+def _leaning(name, posts):
+    """Posts from (base, top) points, square section `r`: a railing that leans out."""
+    V, F = [], []
+    for p0, p1, r in posts:
+        p0, p1 = np.asarray(p0, float), np.asarray(p1, float)
+        base = len(V)
+        for c in (p0, p1):
+            for dx, dy in ((-r, -r), (r, -r), (r, r), (-r, r)):
+                V.append((c[0] + dx, c[1] + dy, c[2]))
+        F += [(base, base + 3, base + 2, base + 1), (base + 4, base + 5, base + 6, base + 7)] + \
+             [(base + i, base + (i + 1) % 4, base + 4 + (i + 1) % 4, base + 4 + i) for i in range(4)]
+    return _solid(name, V, F)
+
+
 def bridges(E, arch):
-    """Bridges measured from the photo: deck, girder, railings with cables, and piers."""
+    """Bridges measured from the photo (or from published dimensions): deck, girders, railings with cables, piers or abutments."""
     for b in E["exterior"].get("bridges", []):
         A, IN = np.array(b["axis"]), np.array(b["inward"])
         P, deck, bottom, w, R = A[:, :2], A[:, 2], A[:, 3], b["width"], b["rail"]
         tan = np.gradient(P, axis=0)
         tan /= np.maximum(np.linalg.norm(tan, axis=1), 1e-6)[:, None]
+        S = _stepped(P, IN, deck, bottom)
 
-        def rows(sec):
-            return [[(*(P[i] + s * IN[i]), z) for s, z in sec(i)] for i in range(len(P))]
+        def rows(sec, samples=None):
+            """Cross-sections along the bridge (or along the given samples)."""
+            if samples is None:
+                return [[(*(P[i] + s * IN[i]), z) for s, z in sec(i)] for i in range(len(P))]
+            return [[(*(p + s * n), z) for s, z in sec(dk, bt)] for p, n, dk, bt in samples]
         label = b["id"]
         arch(_sweep(f"{label}_deck", rows(lambda i: [(0, deck[i] - .25), (w, deck[i] - .25), (w, deck[i]), (0, deck[i])])), f"{label}_deck", "bridge_deck")
-        arch(_sweep(f"{label}_girder", rows(lambda i: [(-.06, bottom[i]), (w + .06, bottom[i]), (w + .06, deck[i] - .25), (-.06, deck[i] - .25)])),
-             f"{label}_girder", "bridge_fascia")
-        for side, s0 in (("near", .05), ("far", w - .05)):
-            arch(_sweep(f"{label}_rail", rows(lambda i: [(s0 - .035, deck[i] + R - .06), (s0 + .035, deck[i] + R - .06), (s0 + .035, deck[i] + R),
-                                                       (s0 - .035, deck[i] + R)])), f"{label}_rail_{side}", "bridge_rail")
+        gw = b.get("girders")
+        spans = [(-.06, w + .06)] if not gw else [(-.06, gw), (w - gw, w + .06)]       # one solid girder, or a pair under the deck edges
+        for k, (g0, g1) in enumerate(spans):
+            arch(_sweep(f"{label}_girder{k}", rows(lambda dk, bt: [(g0, bt), (g1, bt), (g1, dk - .25), (g0, dk - .25)], S)), f"{label}_girder{k}", "bridge_fascia")
+        if gw and b.get("bracing"):
+            arc = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))])
+            braces = []
+            for L in np.arange(2.0, arc[-1] - 2.0, 4.0):
+                i, j = (min(int(np.searchsorted(arc, x)), len(P) - 1) for x in (L, L + 4.0))
+                a0, a1 = P[i] + gw * IN[i], P[j] + (w - gw) * IN[j]
+                for p0, p1 in ((a0, a1), (P[i] + (w - gw) * IN[i], P[j] + gw * IN[j])):
+                    d = p1 - p0
+                    z = (deck[i] + deck[j]) / 2 - .25
+                    braces.append(((p0 + p1) / 2, d / np.linalg.norm(d), (np.linalg.norm(d) / 2, .05), z - .35, z - .2))
+            arch(_boxes(f"{label}_bracing", braces), f"{label}_bracing", "bridge_haunch")
+        lean = math.radians(b.get("rail_lean_deg", 0))
+        top_mat = "bridge_fascia" if b.get("rail_top") == "wood" else "bridge_rail"
+        for side, s0, out in (("near", .05, -1), ("far", w - .05, 1)):
+            def at(h, s0=s0, out=out):
+                """Across position of the railing at height h."""
+                return s0 + out * math.tan(lean) * h            # the posts lean outwards: so do rail and cables
+            arch(_sweep(f"{label}_rail", rows(lambda i: [(at(R) - .06, deck[i] + R - .07), (at(R) + .06, deck[i] + R - .07), (at(R) + .06, deck[i] + R),
+                                                       (at(R) - .06, deck[i] + R)])), f"{label}_rail_{side}", top_mat)
             for k in range(6):
                 h = .14 + k * (R - .24) / 5
-                arch(_sweep(f"{label}_cable", rows(lambda i: [(s0 - .006, deck[i] + h), (s0 + .006, deck[i] + h), (s0 + .006, deck[i] + h + .012),
-                                                            (s0 - .006, deck[i] + h + .012)])), f"{label}_cable_{side}{k}", "bridge_rail")
+                arch(_sweep(f"{label}_cable", rows(lambda i: [(at(h) - .006, deck[i] + h), (at(h) + .006, deck[i] + h), (at(h) + .006, deck[i] + h + .012),
+                                                            (at(h) - .006, deck[i] + h + .012)])), f"{label}_cable_{side}{k}", "bridge_rail")
             arc = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))])
             posts = []
             for L in np.arange(.5, arc[-1], 1.8):
                 i = min(int(np.searchsorted(arc, L)), len(P) - 1)
-                posts.append((P[i] + s0 * IN[i], tan[i], (.03, .03), deck[i], deck[i] + R))
-            arch(_boxes(f"{label}_posts", posts), f"{label}_posts_{side}", "bridge_rail")
+                posts.append(((*(P[i] + s0 * IN[i]), deck[i]), (*(P[i] + at(R - .07) * IN[i]), deck[i] + R - .07), .03))
+            arch(_leaning(f"{label}_posts", posts), f"{label}_posts_{side}", "bridge_rail")
         V, F, caps = [], [], []
         for p in b["piers"]:                         # columns measured in the photo, joined on top by a cap under the girder
             C = p["columns"]
@@ -295,9 +441,31 @@ def bridges(E, arch):
             L = float(np.linalg.norm(d))
             along = d / L if L > .3 else IN[p["i"]]
             caps.append(((a + z) / 2, along, (L / 2 + C[0]["r"] + .3, .5), p["cap_z0"], p["cap_z1"] + .05))
+        for ab in b.get("abutments", []):            # pile cap on large piles at each bank
+            caps.append((ab["xy"], ab["along"], tuple(ab["half"]), ab["z0"], ab["z1"]))
+            for c in ab["piles"]:
+                v, f = _prism(c["xy"], c["r"], c["z0"], ab["z0"] + .05, 14)
+                F += [tuple(x + len(V) for x in q) for q in f]
+                V += v
         if V:
             arch(_solid(f"{label}_piers", V, F), f"{label}_piers", "bridge_pier")
+        if caps:
             arch(_boxes(f"{label}_caps", caps), f"{label}_caps", "bridge_pier")
+        for k, h in enumerate(b.get("haunches", [])):   # tapered steel shoes between the abutment and each girder
+            idx = list(range(h["i0"], h["i1"] + 1))
+            n = max(len(idx) - 1, 1)
+            for g, (g0, g1) in enumerate(spans):
+                sec = []
+                for m, i in enumerate(idx):
+                    f = (m / n) if h["end"] == h["i0"] else 1 - m / n      # 0 at the abutment, 1 where the haunch ends
+                    z_low = h["z0"] + f * (bottom[i] - .05 - h["z0"])
+                    sec.append([(*(P[i] + s * IN[i]), z) for s, z in ((g0 + .1, z_low), (g1 - .1, z_low), (g1 - .1, bottom[i] + .02), (g0 + .1, bottom[i] + .02))])
+                arch(_sweep(f"{label}_haunch{k}_{g}", sec), f"{label}_haunch{k}_{g}", "bridge_haunch")
+        if gw:                                       # the pair is closed at both ends and over each support by a cross beam
+            ends = []
+            for i in sorted({0, len(P) - 1, *b.get("supports", [])}):
+                ends.append(((P[i] + IN[i] * w / 2), IN[i], (w / 2, .15), bottom[i] + .02, deck[i] - .25))
+            arch(_boxes(f"{label}_diaphragms", ends), f"{label}_diaphragms", "bridge_fascia")
 
 
 def backdrops(E, arch, boxes):

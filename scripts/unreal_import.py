@@ -3,6 +3,12 @@
 In the editor:  Tools > Execute Python Script... and choose this file in the scene folder (next to layout.json).
 It imports each SM_*.glb once into /Game/Scenes/<name>, places the instances in the open level and creates the camera.
 The objects go in the Outliner folder "Scenes/<name>"; running it again replaces them.
+
+Scenes of a real place (location.json) also bring kilometres of ground and a forest:
+- the ground as a static mesh (SM_terrain), placed only if the level has no Landscape yet. For a Landscape, create it
+  by hand first (Landscape mode > Import from File > terrain/heightmap.png, with the location and scale this script
+  prints, and the layers terrain/layer_*.png) and run the script again: then SM_terrain is left out;
+- the forest as instances of SM_conifer (terrain/foliage.json), in one actor with a component per square kilometre.
 """
 import json
 import os
@@ -40,12 +46,15 @@ def rot(r):
 for a in actors.get_all_level_actors():
     if str(a.get_folder_path()) == FOLDER:
         actors.destroy_actor(a)
+landscape = any(isinstance(a, unreal.LandscapeProxy) for a in actors.get_all_level_actors())
 
 meshes = {}
 with unreal.ScopedSlowTask(len(L["objects"]), "Escenas3D") as bar:
     bar.make_dialog(False)
     for o in L["objects"]:
         bar.enter_progress_frame(1, o["name"])
+        if o.get("kind") == "terrain" and landscape:
+            continue
         if o["asset"] not in meshes:
             meshes[o["asset"]] = import_(o["glb"], o["asset"]) if o.get("glb") else None
         if not meshes[o["asset"]]:
@@ -69,6 +78,41 @@ if L.get("exterior"):
     for category in (unreal.SkyAtmosphere, unreal.SkyLight):
         ac = actors.spawn_actor_from_class(category, unreal.Vector(0, 0, 0))
         ac.set_folder_path(FOLDER)
+
+
+def forest(F):
+    """The trees of foliage.json as hierarchical instances, one component per km square (they cull and stream better)."""
+    mesh = import_(F["glb"], F["asset"])
+    if not mesh:
+        return
+    with open(os.path.join(ROOT, F["file"]), encoding="utf-8") as fh:
+        I = json.load(fh)["instances"]
+    ac = actors.spawn_actor_from_class(unreal.Actor, unreal.Vector(0, 0, 0))
+    ac.set_actor_label(f"forest_{L['name']}")
+    ac.set_folder_path(FOLDER)
+    sds = unreal.get_engine_subsystem(unreal.SubobjectDataSubsystem)
+    root = sds.k2_gather_subobject_data_for_instance(ac)[0]
+    cells = {}
+    for x, y, z, yaw, s in I:
+        cells.setdefault((int(x // 100000), int(y // 100000)), []).append(
+            unreal.Transform(unreal.Vector(x, y, z), unreal.Rotator(roll=0, pitch=0, yaw=-yaw), unreal.Vector(s, s, s)))
+    for k, T in cells.items():
+        h, _ = sds.add_new_subobject(unreal.AddNewSubobjectParams(parent_handle=root, new_class=unreal.HierarchicalInstancedStaticMeshComponent))
+        sds.rename_subobject(h, unreal.Text(f"trees_{k[0]}_{k[1]}"))
+        comp = unreal.SubobjectDataBlueprintFunctionLibrary.get_object(unreal.SubobjectDataBlueprintFunctionLibrary.get_data(h))
+        comp.set_static_mesh(mesh)
+        comp.set_editor_property("mobility", unreal.ComponentMobility.STATIC)
+        comp.add_instances(T, False, True)
+    unreal.log(f"Escenas3D: {len(I)} trees in {len(cells)} components")
+
+
+if L.get("foliage"):
+    forest(L["foliage"])
+if L.get("landscape") and not landscape:
+    g = L["landscape"]
+    unreal.log_warning("Escenas3D: the ground is placed as SM_terrain. For a Landscape: Landscape mode > Import from File > "
+                       f"{os.path.join(ROOT, g['heightmap'])}; Location {g['location_cm']}, Scale {g['scale']}, "
+                       f"{g['verts']} x {g['verts']} vertices; layers {', '.join(g['layers'])} from terrain/layer_*.png. Then run this script again.")
 c = L["camera"]
 cam = actors.spawn_actor_from_class(unreal.CameraActor, unreal.Vector(*c["position"]), rot(c["rotation"]))
 cam.camera_component.set_field_of_view(c["fov_horizontal"])
